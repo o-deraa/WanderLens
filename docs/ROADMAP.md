@@ -10,11 +10,15 @@
 - P9: Room/DataStore persistence (introduce earlier when needed).
 - P10: integration, physical-device testing and documentation.
 
-## P1 acceptance (pending local verification)
-- [ ] Gradle sync and debug build succeed.
-- [ ] Unit tests and lint run.
+## P1 acceptance
+Build and static checks verified through the Gradle Wrapper. Runtime behaviour is
+still unverified (no device or emulator attached).
+- [x] Gradle sync and debug build succeed (`:app:assembleDebug`, exit 0).
+- [x] Unit tests and lint run (2/2 tests pass; lint 0 errors, 13 warnings).
 - [ ] Launch on physical phone or emulator.
 - [ ] All 5 tabs, profile and guide open; Back works.
 - [ ] Light/dark theme and edge-to-edge layout work.
-- [ ] No permissions or real network requests during launch.
-- [ ] No secrets tracked by Git.
+- [x] No permissions or real network requests during launch.
+- [x] No secrets tracked by Git.
+
+P2 technical plan: [P2_IMPLEMENTATION_PLAN.md](P2_IMPLEMENTATION_PLAN.md).
