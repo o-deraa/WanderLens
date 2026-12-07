@@ -137,12 +137,17 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
             context = context.applicationContext,
             apiKey = BuildConfig.GEOAPIFY_API_KEY,
         )
+        val routingRepo = com.deradoesstuff.wanderlens.data.api.GeoapifyClientFactory.createRoutingRepository(
+            context = context.applicationContext,
+            apiKey = BuildConfig.GEOAPIFY_API_KEY,
+        )
         ExploreViewModel.factory(
             locationProvider = FusedLocationProviderImpl(context.applicationContext),
             satelliteApiKey = BuildConfig.MAPTILER_API_KEY,
             headingProvider = headingProvider,
             declinationProvider = declinationProvider,
             placeRepository = placeRepo,
+            routingRepository = routingRepo,
         )
     }
     val vm: ExploreViewModel = viewModel(factory = factory)
@@ -159,6 +164,10 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
     val heading by vm.heading.collectAsStateWithLifecycle()
     val searchState by vm.searchState.collectAsStateWithLifecycle()
     val selectedPlace by vm.selectedPlace.collectAsStateWithLifecycle()
+    val route by vm.route.collectAsStateWithLifecycle()
+    val travelMode by vm.travelMode.collectAsStateWithLifecycle()
+    val waypoints by vm.waypoints.collectAsStateWithLifecycle()
+    val routeState by vm.routeState.collectAsStateWithLifecycle()
 
     var permission by remember { mutableStateOf<LocationPermissionState>(LocationPermissionState.Unknown) }
 
@@ -244,9 +253,20 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
                     },
                     selectedPoint = selectedPoint,
                     selectedPlace = selectedPlace,
+                    route = route,
+                    travelMode = travelMode,
+                    waypoints = waypoints,
+                    routeState = routeState,
                     locationSummary = location.summaryText(),
                     headingSummary = heading.summaryText(),
                     onClearSelection = vm::clearSelectedPoint,
+                    onSetTravelMode = vm::setTravelMode,
+                    onAddStop = vm::addStop,
+                    onRemoveWaypoint = vm::removeWaypoint,
+                    onMoveWaypointUp = vm::moveWaypointUp,
+                    onMoveWaypointDown = vm::moveWaypointDown,
+                    onCalculateRoute = vm::calculateRoute,
+                    onClearRoute = vm::clearRoute,
                     onPlanner = onPlanner,
                     onGuide = onGuide,
                     onResetRegion = vm::resetToFallbackRegion,
@@ -264,6 +284,7 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
                     userLocation = location.activeFix,
                     styleUrl = styleUrl,
                     heading = heading.heading,
+                    route = route,
                     onCameraIdle = vm::onMapCameraIdle,
                     onMapTap = vm::onMapTap,
                     onUserMapInteraction = vm::onMapUserInteraction,
@@ -821,9 +842,20 @@ private fun ExploreSheet(
     onToggle: () -> Unit,
     selectedPoint: GeoPoint?,
     selectedPlace: com.deradoesstuff.wanderlens.domain.model.Place?,
+    route: com.deradoesstuff.wanderlens.domain.model.Route?,
+    travelMode: com.deradoesstuff.wanderlens.domain.model.TravelMode,
+    waypoints: List<com.deradoesstuff.wanderlens.domain.model.RouteWaypoint>,
+    routeState: UiState<com.deradoesstuff.wanderlens.domain.model.Route>,
     locationSummary: String,
     headingSummary: String,
     onClearSelection: () -> Unit,
+    onSetTravelMode: (com.deradoesstuff.wanderlens.domain.model.TravelMode) -> Unit,
+    onAddStop: () -> Unit,
+    onRemoveWaypoint: (Int) -> Unit,
+    onMoveWaypointUp: (Int) -> Unit,
+    onMoveWaypointDown: (Int) -> Unit,
+    onCalculateRoute: () -> Unit,
+    onClearRoute: () -> Unit,
     onPlanner: () -> Unit,
     onGuide: () -> Unit,
     onResetRegion: () -> Unit,
@@ -892,8 +924,19 @@ private fun ExploreSheet(
                 SheetContent(
                     selectedPoint = selectedPoint,
                     selectedPlace = selectedPlace,
+                    route = route,
+                    travelMode = travelMode,
+                    waypoints = waypoints,
+                    routeState = routeState,
                     headingSummary = headingSummary,
                     onClearSelection = onClearSelection,
+                    onSetTravelMode = onSetTravelMode,
+                    onAddStop = onAddStop,
+                    onRemoveWaypoint = onRemoveWaypoint,
+                    onMoveWaypointUp = onMoveWaypointUp,
+                    onMoveWaypointDown = onMoveWaypointDown,
+                    onCalculateRoute = onCalculateRoute,
+                    onClearRoute = onClearRoute,
                     onPlanner = onPlanner,
                     onGuide = onGuide,
                     onResetRegion = onResetRegion,
@@ -907,8 +950,19 @@ private fun ExploreSheet(
 private fun SheetContent(
     selectedPoint: GeoPoint?,
     selectedPlace: com.deradoesstuff.wanderlens.domain.model.Place?,
+    route: com.deradoesstuff.wanderlens.domain.model.Route?,
+    travelMode: com.deradoesstuff.wanderlens.domain.model.TravelMode,
+    waypoints: List<com.deradoesstuff.wanderlens.domain.model.RouteWaypoint>,
+    routeState: UiState<com.deradoesstuff.wanderlens.domain.model.Route>,
     headingSummary: String,
     onClearSelection: () -> Unit,
+    onSetTravelMode: (com.deradoesstuff.wanderlens.domain.model.TravelMode) -> Unit,
+    onAddStop: () -> Unit,
+    onRemoveWaypoint: (Int) -> Unit,
+    onMoveWaypointUp: (Int) -> Unit,
+    onMoveWaypointDown: (Int) -> Unit,
+    onCalculateRoute: () -> Unit,
+    onClearRoute: () -> Unit,
     onPlanner: () -> Unit,
     onGuide: () -> Unit,
     onResetRegion: () -> Unit,
@@ -974,11 +1028,131 @@ private fun SheetContent(
                     Text("Clear", modifier = Modifier.padding(start = 4.dp))
                 }
             }
-            Text(
-                text = "POI filters and directions arrive in P3.3-P3.5.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                com.deradoesstuff.wanderlens.domain.model.TravelMode.entries.forEach { mode ->
+                    val selected = travelMode == mode
+                    OutlinedButton(
+                        onClick = { onSetTravelMode(mode) },
+                        modifier = Modifier.weight(1f),
+                        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
+                            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                        ),
+                    ) {
+                        Text(
+                            text = mode.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+
+            // Waypoints management list
+            if (waypoints.isNotEmpty()) {
+                Text("Route Waypoints (${waypoints.size}/10):", style = MaterialTheme.typography.labelMedium)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    waypoints.forEachIndexed { index, wp ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${index + 1}.",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.width(20.dp),
+                            )
+                            Text(
+                                text = wp.label,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                            )
+                            if (index > 0 && index < waypoints.size - 1) {
+                                TextButton(onClick = { onMoveWaypointUp(index) }, modifier = Modifier.size(32.dp)) {
+                                    Text("↑")
+                                }
+                                TextButton(onClick = { onMoveWaypointDown(index) }, modifier = Modifier.size(32.dp)) {
+                                    Text("↓")
+                                }
+                                TextButton(onClick = { onRemoveWaypoint(index) }, modifier = Modifier.size(32.dp)) {
+                                    Text("✕")
+                                }
+                            }
+                        }
+                    }
+                }
+                if (waypoints.size < 10) {
+                    TextButton(onClick = onAddStop, modifier = Modifier.fillMaxWidth()) {
+                        Text("+ Add Intermediate Stop")
+                    }
+                }
+            }
+
+            if (route != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column {
+                            Text(
+                                text = "Route: ${route.totalDistanceLabel} · ${route.totalDurationLabel}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                            Text(
+                                text = "Mode: ${route.travelMode.label} · ${route.waypoints.size} waypoints",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                            )
+                        }
+                        TextButton(onClick = onClearRoute) {
+                            Text("Clear Route")
+                        }
+                    }
+                }
+            } else {
+                when (routeState) {
+                    is UiState.Loading -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text(" Calculating route...", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 8.dp))
+                        }
+                    }
+
+                    is UiState.Error -> {
+                        Text(
+                            text = routeState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+
+                    else -> Unit
+                }
+
+                Button(
+                    onClick = onCalculateRoute,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Get Directions")
+                }
+            }
         }
         Text(
             text = headingSummary,

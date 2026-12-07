@@ -130,6 +130,10 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
   Retrofit, OkHttp 5 MB cache, redacting logging interceptor, DataStore-backed
   `QuotaTracker` (2,500 credits/day budget, 4 req/sec rate limit), debounced (350 ms)
   autocomplete place search, floating results overlay, and reverse geocoding on map tap.
+- **Routing & Navigation (P3.5–P3.6)** — Geoapify Routing API integration supporting
+  driving, walking, and cycling modes, multi-destination waypoints (up to 10), route
+  geometry polyline rendering on MapLibre map, automatic camera bounds fitting, and
+  total distance/duration summary cards.
 
 ### Partially implemented
 - **Explore** — the layout is finalised, but the search bar is still not wired to

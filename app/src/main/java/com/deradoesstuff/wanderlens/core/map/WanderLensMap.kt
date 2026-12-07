@@ -21,6 +21,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.deradoesstuff.wanderlens.core.common.UiState
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.Heading
+import com.deradoesstuff.wanderlens.domain.model.Route
 import com.deradoesstuff.wanderlens.domain.model.UserLocation
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
@@ -55,6 +56,8 @@ private const val ACCURACY_SOURCE_ID = "wanderlens-user-accuracy"
 private const val ACCURACY_LAYER_ID = "wanderlens-user-accuracy-area"
 private const val HEADING_SOURCE_ID = "wanderlens-user-heading"
 private const val HEADING_LAYER_ID = "wanderlens-user-heading-cone"
+private const val ROUTE_SOURCE_ID = "wanderlens-route"
+private const val ROUTE_LAYER_ID = "wanderlens-route-line"
 
 private const val SELECTION_COLOR = "#23634F"
 private const val SELECTION_STROKE_COLOR = "#FFFFFFFF"
@@ -88,6 +91,7 @@ fun WanderLensMap(
     styleUrl: String,
     /** Device orientation; drawn as a cone attached to the user dot, never the GPS bearing. */
     heading: Heading?,
+    route: Route? = null,
     onCameraIdle: (MapCameraState) -> Unit,
     onMapTap: (GeoPoint) -> Unit,
     onUserMapInteraction: () -> Unit,
@@ -292,6 +296,13 @@ fun WanderLensMap(
         headingSource.setGeoJson(heading.toHeadingFeatureCollection(userLocation))
     }
 
+    // Keep route polyline in sync with [route].
+    LaunchedEffect(route, style) {
+        val loadedStyle = style ?: return@LaunchedEffect
+        val routeSource = loadedStyle.getSourceAs<GeoJsonSource>(ROUTE_SOURCE_ID) ?: return@LaunchedEffect
+        routeSource.setGeoJson(route.toFeatureCollection())
+    }
+
     AndroidView(factory = { mapView }, modifier = modifier)
 }
 
@@ -348,11 +359,20 @@ private class MapMemoryCallbacks(private val mapView: MapView) : ComponentCallba
  * the [Style] instance, so the selection pin, user dot and accuracy area come back unchanged.
  */
 private fun addOverlayLayers(loadedStyle: Style) {
+    loadedStyle.addSource(GeoJsonSource(ROUTE_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(ACCURACY_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(HEADING_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(USER_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(SELECTION_SOURCE_ID))
-    // Bottom to top: accuracy area, heading cone, user dot, selection pin.
+    // Bottom to top: route line, accuracy area, heading cone, user dot, selection pin.
+    loadedStyle.addLayer(
+        org.maplibre.android.style.layers.LineLayer(ROUTE_LAYER_ID, ROUTE_SOURCE_ID).withProperties(
+            PropertyFactory.lineColor(USER_COLOR),
+            PropertyFactory.lineWidth(5f),
+            PropertyFactory.lineCap(org.maplibre.android.style.layers.Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(org.maplibre.android.style.layers.Property.LINE_JOIN_ROUND),
+        ),
+    )
     loadedStyle.addLayer(
         FillLayer(ACCURACY_LAYER_ID, ACCURACY_SOURCE_ID).withProperties(
             PropertyFactory.fillColor(USER_COLOR),
@@ -402,6 +422,14 @@ private fun CameraPosition.toMapCameraStateOrNull(): MapCameraState? {
 }
 
 private val EMPTY_FEATURES: FeatureCollection = FeatureCollection.fromFeatures(emptyList())
+
+private fun Route?.toFeatureCollection(): FeatureCollection {
+    if (this == null || geometry.isEmpty()) return EMPTY_FEATURES
+    val points = geometry.map { Point.fromLngLat(it.longitude, it.latitude) }
+    return FeatureCollection.fromFeatures(
+        listOf(Feature.fromGeometry(org.maplibre.geojson.LineString.fromLngLats(points))),
+    )
+}
 
 private fun GeoPoint?.toFeatureCollection(): FeatureCollection =
     if (this == null) {

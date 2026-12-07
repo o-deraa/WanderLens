@@ -19,13 +19,18 @@ import com.deradoesstuff.wanderlens.core.sensor.HeadingAvailability
 import com.deradoesstuff.wanderlens.core.sensor.HeadingMath
 import com.deradoesstuff.wanderlens.core.sensor.HeadingProvider
 import com.deradoesstuff.wanderlens.core.sensor.MagneticDeclinationProvider
+import com.deradoesstuff.wanderlens.domain.model.FallbackRegion
 import com.deradoesstuff.wanderlens.domain.model.GeocodingResult
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.Heading
 import com.deradoesstuff.wanderlens.domain.model.Place
+import com.deradoesstuff.wanderlens.domain.model.Route
+import com.deradoesstuff.wanderlens.domain.model.RouteWaypoint
+import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.model.UserLocation
 import com.deradoesstuff.wanderlens.domain.model.userFacingMessage
 import com.deradoesstuff.wanderlens.domain.repository.PlaceRepository
+import com.deradoesstuff.wanderlens.domain.repository.RoutingRepository
 import kotlin.math.abs
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -56,6 +61,8 @@ class ExploreViewModel(
     private val declinationProvider: MagneticDeclinationProvider? = null,
     /** Geospatial repository for geocoding and place search; `null` leaves search in draft mode. */
     private val placeRepository: PlaceRepository? = null,
+    /** Routing repository for point-to-point and multi-waypoint routes. */
+    private val routingRepository: RoutingRepository? = null,
 ) : ViewModel() {
 
     private val _query = MutableStateFlow("")
@@ -66,6 +73,18 @@ class ExploreViewModel(
 
     private val _selectedPlace = MutableStateFlow<Place?>(null)
     val selectedPlace: StateFlow<Place?> = _selectedPlace.asStateFlow()
+
+    private val _route = MutableStateFlow<Route?>(null)
+    val route: StateFlow<Route?> = _route.asStateFlow()
+
+    private val _travelMode = MutableStateFlow(TravelMode.DRIVE)
+    val travelMode: StateFlow<TravelMode> = _travelMode.asStateFlow()
+
+    private val _waypoints = MutableStateFlow<List<RouteWaypoint>>(emptyList())
+    val waypoints: StateFlow<List<RouteWaypoint>> = _waypoints.asStateFlow()
+
+    private val _routeState = MutableStateFlow<UiState<Route>>(UiState.Success(Route(emptyList(), 0.0, 0.0, emptyList(), emptyList(), TravelMode.DRIVE)))
+    val routeState: StateFlow<UiState<Route>> = _routeState.asStateFlow()
 
     /** Viewport shown by the map. Starts at the fallback region, never at a "user" position. */
     private val _camera = MutableStateFlow(MapCameraState.DEFAULT)
@@ -103,7 +122,9 @@ class ExploreViewModel(
     private var headingJob: Job? = null
     private var searchJob: Job? = null
     private var reverseGeocodeJob: Job? = null
+    private var routingJob: Job? = null
     private var screenActive = false
+    private var programmaticQueryChange = false
 
     private val headingSmoother = CircularHeadingSmoother()
     private var lastHeadingCameraUpdateAt = 0L
@@ -138,6 +159,7 @@ class ExploreViewModel(
     // --- Search & Places --------------------------------------------------------------------
 
     fun updateQuery(value: String) {
+        programmaticQueryChange = false
         _query.value = value
         if (value.isBlank()) {
             _searchState.value = SearchUiState.Idle
@@ -145,6 +167,8 @@ class ExploreViewModel(
     }
 
     fun clearQuery() {
+        programmaticQueryChange = true
+        searchJob?.cancel()
         _query.value = ""
         _searchState.value = SearchUiState.Idle
     }
@@ -155,6 +179,7 @@ class ExploreViewModel(
                 .debounce(SEARCH_DEBOUNCE_MILLIS)
                 .distinctUntilChanged()
                 .collect { q ->
+                    if (programmaticQueryChange) return@collect
                     val trimmed = q.trim()
                     if (trimmed.length < MIN_SEARCH_LENGTH) {
                         _searchState.value = SearchUiState.Idle
@@ -195,11 +220,136 @@ class ExploreViewModel(
     }
 
     fun selectPlace(place: Place) {
+        programmaticQueryChange = true
+        searchJob?.cancel()
+        _searchState.value = SearchUiState.Idle
+        _query.value = ""
         _selectedPlace.value = place
         _selectedPoint.value = place.point
         _camera.value = _camera.value.centeredOn(place.point, FOLLOW_ZOOM)
-        _searchState.value = SearchUiState.Idle
-        _query.value = place.name
+        val originPoint = _location.value.activeFix?.point ?: FallbackRegion.SURABAYA
+        _waypoints.value = listOf(
+            RouteWaypoint(originPoint, "Your Location"),
+            RouteWaypoint(place.point, place.name),
+        )
+        _route.value = null
+    }
+
+    fun setTravelMode(mode: TravelMode) {
+        _travelMode.value = mode
+        _route.value = null
+    }
+
+    fun addWaypoint(waypoint: RouteWaypoint) {
+        val current = _waypoints.value
+        if (current.size >= 10) return
+        _waypoints.value = current + waypoint
+        _route.value = null
+    }
+
+    fun removeWaypoint(index: Int) {
+        val current = _waypoints.value
+        if (index in current.indices) {
+            _waypoints.value = current.toMutableList().apply { removeAt(index) }
+            _route.value = null
+        }
+    }
+
+    fun moveWaypointUp(index: Int) {
+        val current = _waypoints.value.toMutableList()
+        if (index > 0 && index < current.size) {
+            val item = current.removeAt(index)
+            current.add(index - 1, item)
+            _waypoints.value = current
+            _route.value = null
+        }
+    }
+
+    fun moveWaypointDown(index: Int) {
+        val current = _waypoints.value.toMutableList()
+        if (index >= 0 && index < current.size - 1) {
+            val item = current.removeAt(index)
+            current.add(index + 1, item)
+            _waypoints.value = current
+            _route.value = null
+        }
+    }
+
+    fun addStop() {
+        val current = _waypoints.value
+        if (current.size >= 10) return
+        val point = _selectedPoint.value ?: _camera.value.target
+        val stopWaypoint = RouteWaypoint(point, "Stop ${current.size}")
+        if (current.size < 2) {
+            val originPoint = _location.value.activeFix?.point ?: FallbackRegion.SURABAYA
+            val destPoint = _selectedPlace.value?.point ?: point
+            _waypoints.value = listOf(
+                RouteWaypoint(originPoint, "Your Location"),
+                stopWaypoint,
+                RouteWaypoint(destPoint, _selectedPlace.value?.name ?: "Destination"),
+            )
+        } else {
+            val mutable = current.toMutableList()
+            val dest = mutable.removeAt(mutable.size - 1)
+            mutable.add(stopWaypoint)
+            mutable.add(dest)
+            _waypoints.value = mutable
+        }
+        _route.value = null
+    }
+
+    fun clearRoute() {
+        _route.value = null
+        _waypoints.value = emptyList()
+        _routeState.value = UiState.Idle
+    }
+
+    fun calculateRoute() {
+        val repo = routingRepository
+        if (repo == null) {
+            _routeState.value = UiState.Error("Routing requires a Geoapify API key.")
+            return
+        }
+
+        val currentWaypoints = _waypoints.value
+        if (currentWaypoints.size < 2) {
+            val originPoint = _location.value.activeFix?.point ?: FallbackRegion.SURABAYA
+            val destPoint = _selectedPoint.value ?: return
+            val originWaypoint = RouteWaypoint(originPoint, "Your Location")
+            val destWaypoint = RouteWaypoint(destPoint, _selectedPlace.value?.name ?: "Destination")
+            _waypoints.value = listOf(originWaypoint, destWaypoint)
+        }
+
+        val waypointsToRoute = _waypoints.value
+        if (waypointsToRoute.size < 2) {
+            _routeState.value = UiState.Error("Select a destination to calculate route.")
+            return
+        }
+
+        routingJob?.cancel()
+        _routeState.value = UiState.Loading
+
+        routingJob = viewModelScope.launch {
+            when (val result = repo.calculateRoute(waypointsToRoute, _travelMode.value)) {
+                is GeocodingResult.Success -> {
+                    val r = result.data
+                    _route.value = r
+                    _routeState.value = UiState.Success(r)
+                    if (r.geometry.isNotEmpty()) {
+                        val minLat = r.geometry.minOf { it.latitude }
+                        val maxLat = r.geometry.maxOf { it.latitude }
+                        val minLon = r.geometry.minOf { it.longitude }
+                        val maxLon = r.geometry.maxOf { it.longitude }
+                        val center = GeoPoint((minLat + maxLat) / 2.0, (minLon + maxLon) / 2.0)
+                        _camera.value = _camera.value.centeredOn(center, zoom = 13.0)
+                    }
+                }
+
+                is GeocodingResult.Error -> {
+                    _routeState.value = UiState.Error(result.error.userFacingMessage())
+                }
+            }
+        }
     }
 
     // --- Map --------------------------------------------------------------------------------
@@ -452,6 +602,7 @@ class ExploreViewModel(
             headingProvider: HeadingProvider? = null,
             declinationProvider: MagneticDeclinationProvider? = null,
             placeRepository: PlaceRepository? = null,
+            routingRepository: RoutingRepository? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ExploreViewModel(
@@ -460,6 +611,7 @@ class ExploreViewModel(
                     headingProvider = headingProvider,
                     declinationProvider = declinationProvider,
                     placeRepository = placeRepository,
+                    routingRepository = routingRepository,
                 )
             }
         }

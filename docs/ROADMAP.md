@@ -59,11 +59,12 @@ and [P2.2-P2.3_LOCATION_REPORT.md](P2.2-P2.3_LOCATION_REPORT.md).
 - [x] **P3.2 Place search & autocomplete** — debounced (350 ms) search query flow, floating autocomplete overlay, reverse geocoding on map tap, unit tests.
 - [x] **P3.3 Nearby POI discovery** — category filter chips and POI discovery (`/v2/places`).
 - [x] **P3.4 Place details** — detailed place card view and place details retrieval (`/v2/place-details`).
-- [ ] **P3.5 Point-to-point routing** — route calculation and polyline rendering.
-- [ ] **P3.6 Multi-waypoint routing** — multi-stop itinerary routing.
+- [x] **P3.5 Point-to-point routing** — route calculation and polyline rendering (`/v1/routing`, MultiLineString support).
+- [x] **P3.6 Multi-destination routing** — waypoint list management and multi-stop travel mode routing.
 - [ ] **P3.7 Quota resiliency & error handling** — offline caching and quota banners.
 - [ ] **P3.8 Testing & documentation** — comprehensive verification and final report.
 
 P3 technical plan: [P3_IMPLEMENTATION_PLAN.md](P3_IMPLEMENTATION_PLAN.md).
 P3.1-P3.2 report: [P3.1-P3.2_GEOCODING_SEARCH_REPORT.md](P3.1-P3.2_GEOCODING_SEARCH_REPORT.md).
 P3.3-P3.4 report: [P3.3-P3.4_NEARBY_PLACE_DETAILS_REPORT.md](P3.3-P3.4_NEARBY_PLACE_DETAILS_REPORT.md).
+P3.5-P3.6 report: [P3.5-P3.6_ROUTING_REPORT.md](P3.5-P3.6_ROUTING_REPORT.md).

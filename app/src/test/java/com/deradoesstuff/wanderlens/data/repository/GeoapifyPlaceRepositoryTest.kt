@@ -41,6 +41,49 @@ class GeoapifyPlaceRepositoryTest {
             if (throwError != null) throw throwError
             return response
         }
+
+        override suspend fun search(
+            text: String,
+            filter: String?,
+            bias: String?,
+            limit: Int,
+            lang: String,
+            apiKey: String,
+        ): GeoapifyGeocodeResponseDto {
+            if (throwError != null) throw throwError
+            return response
+        }
+
+        override suspend fun places(
+            categories: String,
+            filter: String,
+            bias: String?,
+            limit: Int,
+            lang: String,
+            apiKey: String,
+        ): GeoapifyGeocodeResponseDto {
+            if (throwError != null) throw throwError
+            return response
+        }
+
+        override suspend fun placeDetails(
+            placeId: String,
+            features: String,
+            apiKey: String,
+        ): GeoapifyGeocodeResponseDto {
+            if (throwError != null) throw throwError
+            return response
+        }
+
+        override suspend fun routing(
+            waypoints: String,
+            mode: String,
+            format: String,
+            apiKey: String,
+        ): com.deradoesstuff.wanderlens.data.api.dto.GeoapifyRoutingResponseDto {
+            if (throwError != null) throw throwError
+            return com.deradoesstuff.wanderlens.data.api.dto.GeoapifyRoutingResponseDto()
+        }
     }
 
     @Test

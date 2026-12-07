@@ -1,0 +1,73 @@
+package com.deradoesstuff.wanderlens.data.repository
+
+import com.deradoesstuff.wanderlens.data.api.GeoapifyApi
+import com.deradoesstuff.wanderlens.data.api.dto.toRouteOrNull
+import com.deradoesstuff.wanderlens.data.quota.QuotaTracker
+import com.deradoesstuff.wanderlens.domain.model.GeocodingError
+import com.deradoesstuff.wanderlens.domain.model.GeocodingResult
+import com.deradoesstuff.wanderlens.domain.model.Route
+import com.deradoesstuff.wanderlens.domain.model.RouteWaypoint
+import com.deradoesstuff.wanderlens.domain.model.TravelMode
+import com.deradoesstuff.wanderlens.domain.repository.RoutingRepository
+import java.io.IOException
+import kotlinx.serialization.SerializationException
+import retrofit2.HttpException
+
+/**
+ * Geoapify implementation of [RoutingRepository].
+ */
+class GeoapifyRoutingRepository(
+    private val api: GeoapifyApi,
+    private val apiKey: String,
+    private val quotaTracker: QuotaTracker = QuotaTracker(),
+) : RoutingRepository {
+
+    override suspend fun calculateRoute(
+        waypoints: List<RouteWaypoint>,
+        mode: TravelMode,
+    ): GeocodingResult<Route> {
+        if (waypoints.size < 2) {
+            return GeocodingResult.Error(GeocodingError.Unknown("At least two waypoints are required for routing."))
+        }
+        if (waypoints.size > 10) {
+            return GeocodingResult.Error(GeocodingError.Unknown("Maximum 10 waypoints allowed per route."))
+        }
+
+        if (apiKey.isBlank()) {
+            return GeocodingResult.Error(GeocodingError.MissingApiKey)
+        }
+
+        if (!quotaTracker.canRequest(estimatedCredits = 1)) {
+            return GeocodingResult.Error(GeocodingError.QuotaExhausted)
+        }
+
+        val waypointsParam = waypoints.joinToString("|") { "${it.point.latitude},${it.point.longitude}" }
+
+        return try {
+            val response = api.routing(
+                waypoints = waypointsParam,
+                mode = mode.apiValue,
+                apiKey = apiKey,
+            )
+            quotaTracker.recordUsage(credits = 1)
+            val route = response.toRouteOrNull(waypoints, mode)
+                ?: return GeocodingResult.Error(GeocodingError.Unknown("No route found between the specified waypoints."))
+            GeocodingResult.Success(route)
+        } catch (e: HttpException) {
+            handleHttpException(e)
+        } catch (e: IOException) {
+            GeocodingResult.Error(GeocodingError.NetworkError(e.message ?: "Network error"))
+        } catch (e: SerializationException) {
+            GeocodingResult.Error(GeocodingError.MalformedResponse(e.message ?: "Invalid JSON"))
+        } catch (e: Exception) {
+            GeocodingResult.Error(GeocodingError.Unknown(e.message ?: "Unexpected error"))
+        }
+    }
+
+    private fun handleHttpException(e: HttpException): GeocodingResult.Error = when (e.code()) {
+        401, 403 -> GeocodingResult.Error(GeocodingError.MissingApiKey)
+        429 -> GeocodingResult.Error(GeocodingError.QuotaExhausted)
+        in 500..599 -> GeocodingResult.Error(GeocodingError.ServerError(e.code(), e.message()))
+        else -> GeocodingResult.Error(GeocodingError.Unknown("HTTP ${e.code()}: ${e.message()}"))
+    }
+}
