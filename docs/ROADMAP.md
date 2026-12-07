@@ -57,8 +57,8 @@ and [P2.2-P2.3_LOCATION_REPORT.md](P2.2-P2.3_LOCATION_REPORT.md).
 - [x] **P3.0 Technical planning** — zero-cost policy compliance, Geoapify Free tier evaluation (3,000 credits/day), architecture design.
 - [x] **P3.1 Network & geocoding foundation** — Retrofit/OkHttp layer, DTOs, domain models, `QuotaTracker` (2,500 daily budget), `GeoapifyPlaceRepository`.
 - [x] **P3.2 Place search & autocomplete** — debounced (350 ms) search query flow, floating autocomplete overlay, reverse geocoding on map tap, unit tests.
-- [ ] **P3.3 Nearby POI discovery** — category filter chips and POI map markers.
-- [ ] **P3.4 Place details** — detailed place card view.
+- [x] **P3.3 Nearby POI discovery** — category filter chips and POI discovery (`/v2/places`).
+- [x] **P3.4 Place details** — detailed place card view and place details retrieval (`/v2/place-details`).
 - [ ] **P3.5 Point-to-point routing** — route calculation and polyline rendering.
 - [ ] **P3.6 Multi-waypoint routing** — multi-stop itinerary routing.
 - [ ] **P3.7 Quota resiliency & error handling** — offline caching and quota banners.
@@ -66,3 +66,4 @@ and [P2.2-P2.3_LOCATION_REPORT.md](P2.2-P2.3_LOCATION_REPORT.md).
 
 P3 technical plan: [P3_IMPLEMENTATION_PLAN.md](P3_IMPLEMENTATION_PLAN.md).
 P3.1-P3.2 report: [P3.1-P3.2_GEOCODING_SEARCH_REPORT.md](P3.1-P3.2_GEOCODING_SEARCH_REPORT.md).
+P3.3-P3.4 report: [P3.3-P3.4_NEARBY_PLACE_DETAILS_REPORT.md](P3.3-P3.4_NEARBY_PLACE_DETAILS_REPORT.md).
