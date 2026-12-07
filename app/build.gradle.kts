@@ -1,8 +1,44 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
+
+/**
+ * Client API keys are read from `local.properties` (git-ignored), a Gradle property, or an
+ * environment variable — never from a tracked file. See docs/P2.3.1_MAP_LAYER_SWITCHER.md for the
+ * exposure and licensing consequences of embedding a MapTiler key in the APK.
+ */
+val localPropertiesFile = rootProject.file("local.properties")
+
+val localProperties = Properties().apply {
+    if (localPropertiesFile.exists()) localPropertiesFile.inputStream().use { load(it) }
+}
+
+fun clientKey(name: String): String =
+    (providers.gradleProperty(name).orNull
+        ?: localProperties.getProperty(name)
+        ?: providers.environmentVariable(name).orNull)
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?: ""
+
+fun escapedBuildConfigString(value: String): String =
+    "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+
+val maptilerApiKey = clientKey("MAPTILER_API_KEY")
+
+/**
+ * The key is resolved during configuration, so Gradle would not otherwise notice a change to
+ * `local.properties`. Declaring it as an input keeps the generated `BuildConfig` in sync instead
+ * of silently keeping a stale (empty) value.
+ */
+tasks.matching { it.name.startsWith("generate") && it.name.endsWith("BuildConfig") }.configureEach {
+    inputs.files(localPropertiesFile).withPropertyName("wanderlensLocalProperties").optional()
+}
+
 android {
     namespace = "com.deradoesstuff.wanderlens"
     compileSdk = 36
@@ -12,8 +48,12 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField("String", "MAPTILER_API_KEY", escapedBuildConfigString(maptilerApiKey))
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
@@ -32,6 +72,7 @@ dependencies {
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.maplibre.android)
+    implementation(libs.play.services.location)
     debugImplementation(libs.compose.tooling)
     testImplementation(libs.junit)
 }
