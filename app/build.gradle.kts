@@ -31,6 +31,7 @@ dependencies {
     implementation(libs.navigation.compose)
     implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.lifecycle.runtime.compose)
+    implementation(libs.maplibre.android)
     debugImplementation(libs.compose.tooling)
     testImplementation(libs.junit)
 }

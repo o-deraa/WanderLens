@@ -1,11 +1,12 @@
-# WanderLens — P1 Foundation
+# WanderLens — P2.1 Map Foundation
 
 **WanderLens: AI-Powered Open World Travel Companion**
 Package / applicationId: `com.deradoesstuff.wanderlens`
 
-Android-only starter, Kotlin + Jetpack Compose, single `:app` module.
-**No real map, GPS, camera, AI, backend, or storage is implemented yet.** All
-feature screens other than Explore are intentional placeholders.
+Android-only app, Kotlin + Jetpack Compose, single `:app` module.
+**A real MapLibre map on OpenFreeMap Liberty is implemented. GPS/location,
+sensors, camera, AI, backend and storage are not implemented yet.** All feature
+screens other than Explore are intentional placeholders.
 
 ---
 
@@ -22,6 +23,7 @@ feature screens other than Explore are intentional placeholders.
 | Compose BOM | 2025.05.01 |
 | Navigation Compose | 2.9.0 |
 | Lifecycle | 2.9.0 |
+| MapLibre Native | 13.8.0 |
 | versionCode / versionName | 1 / 0.1.0 |
 
 Notes:
@@ -85,19 +87,24 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 - Scaffold with dynamic top bar, back navigation, and profile action (`core/navigation/WanderLensApp.kt`).
 - Bottom navigation with 5 tabs and saved/restored tab state.
 - `UiState` sealed interface for async state (`core/common/UiState.kt`).
-- `ExploreViewModel` with `StateFlow` + `collectAsStateWithLifecycle()`.
+- **Explore map** — MapLibre `MapView` hosted in Compose with full lifecycle
+  forwarding (`core/map/WanderLensMap.kt`), OpenFreeMap Liberty style, pan/zoom/
+  rotate/tilt gestures, selected-coordinate marker, zoom/north/Surabaya camera
+  controls, loading + error + retry states, and permanent OpenFreeMap attribution.
+- Framework-free `GeoPoint`, `FallbackRegion` (Surabaya viewport) and
+  `MapCameraState` models.
 
 ### Partially implemented
-- **Explore** — real layout (search field bound to the ViewModel, action
-  buttons, status text). The "map workspace" is a static placeholder card.
-  Search is not wired to any data source.
+- **Explore** — map-first layout with the P1 search field and the AI Planner /
+  Tour Guide entry points as overlays. Search is still not wired to any data
+  source.
 
 ### Placeholder only
 - **Planner**, **Lens**, **Quest**, **Trips**, **Profile**, **Guide** — all render
   the shared `FeatureScreen` placeholder. No logic behind them.
 
 ### Not implemented
-- Maps, GPS/location, sensors/compass, camera, backend, AI, local persistence,
+- GPS/location, sensors/compass, camera, backend, AI, local persistence,
   authentication.
 
 ---
@@ -107,15 +114,20 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 | Check | Status |
 |---|---|
 | `:app:assembleDebug` | PASS (via Gradle Wrapper) |
-| `:app:testDebugUnitTest` | PASS — 2 tests |
+| `:app:testDebugUnitTest` | PASS — 4 tests |
 | `:app:lintDebug` | PASS — 0 errors, 13 warnings (version-availability + `allowBackup` deprecation) |
-| Device / emulator smoke test | **NOT RUN** — no device or emulator attached at time of verification |
+| Device smoke test (P1 navigation, theme, edge-to-edge) | PASS — confirmed by the project owner on a physical device |
+| Device smoke test (P2.1 map, gestures, marker, camera controls) | PASS — 15 checks confirmed by the project owner |
+| Airplane-mode / map load failure + retry | **NOT VERIFIED** |
 
 ---
 
 ## Known limitations
 
-- No device/emulator runtime verification has been recorded yet.
+- Map load failure / retry is implemented but has not been exercised at runtime.
+- Camera position is not persisted across process death (the ViewModel is
+  authoritative; the `Bundle` round-trip is best-effort).
+- OpenFreeMap's public instance has no SLA; revisit before public release.
 - `Icons.Filled.ArrowBack` and `Icons.Filled.List` in `WanderLensApp.kt` are
   deprecated in favour of their `Icons.AutoMirrored.Filled.*` counterparts.
 - `android:allowBackup="false"` is deprecated on Android 12+; `android:dataExtractionRules`
@@ -137,3 +149,4 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 - Contribution rules: [AGENTS.md](AGENTS.md).
 - P1 audit record: [docs/P1_AUDIT_REPORT.md](docs/P1_AUDIT_REPORT.md).
 - P2 technical plan: [docs/P2_IMPLEMENTATION_PLAN.md](docs/P2_IMPLEMENTATION_PLAN.md).
+- P2.1 report: [docs/P2.1_MAP_FOUNDATION_REPORT.md](docs/P2.1_MAP_FOUNDATION_REPORT.md).
