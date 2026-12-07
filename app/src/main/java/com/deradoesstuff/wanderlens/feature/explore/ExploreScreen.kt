@@ -1,156 +1,751 @@
 package com.deradoesstuff.wanderlens.feature.explore
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetScaffoldState
+import androidx.compose.material3.rememberStandardBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.deradoesstuff.wanderlens.BuildConfig
 import com.deradoesstuff.wanderlens.core.common.UiState
+import com.deradoesstuff.wanderlens.core.map.MapLayerState
+import com.deradoesstuff.wanderlens.core.map.MapStyle
 import com.deradoesstuff.wanderlens.core.map.WanderLensMap
+import com.deradoesstuff.wanderlens.core.permissions.LocationPermissionState
+import com.deradoesstuff.wanderlens.data.location.FusedLocationProviderImpl
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
+import kotlinx.coroutines.launch
+
+/** Collapsed height of the information sheet, i.e. how much map it may cover at rest. */
+private val SheetPeekHeight = 104.dp
+private val SheetPeekHeightCompact = 88.dp
+
+/** The sheet never grows past this share of the available height, so the map stays usable. */
+private const val SheetMaxHeightFraction = 0.55f
+
+/** Below this height (landscape phones) the optional zoom control is dropped. */
+private val CompactHeightThreshold = 480.dp
 
 /**
- * Explore is map-first from P2.1 on: the MapLibre surface fills the screen and the
- * existing controls (search field, planner/guide entry points) sit on top of it as
- * overlays. The collapsible bottom sheet is finalised in P2.5.
+ * Explore is map-first: the MapLibre surface fills the destination, the search bar and the small
+ * control clusters float on top of it, and everything else lives in a collapsible bottom sheet.
+ *
+ * No overlay is anchored to a fixed offset that another overlay can grow into: the sheet reports
+ * its measured height, and the Locate Me button and the attribution chip are positioned from that
+ * value, so they stay visible whether the sheet is collapsed or expanded.
+ *
+ * Location is optional by design: with the permission denied the map stays fully explorable, only
+ * the blue dot, the accuracy circle and Locate Me are unavailable.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, vm: ExploreViewModel = viewModel()) {
+fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> Unit) {
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val factory = remember(context) {
+        ExploreViewModel.factory(
+            locationProvider = FusedLocationProviderImpl(context.applicationContext),
+            satelliteApiKey = BuildConfig.MAPTILER_API_KEY,
+        )
+    }
+    val vm: ExploreViewModel = viewModel(factory = factory)
+
     val query by vm.query.collectAsStateWithLifecycle()
     val camera by vm.camera.collectAsStateWithLifecycle()
     val selectedPoint by vm.selectedPoint.collectAsStateWithLifecycle()
     val mapLoadState by vm.mapLoadState.collectAsStateWithLifecycle()
     val retryToken by vm.retryToken.collectAsStateWithLifecycle()
+    val location by vm.location.collectAsStateWithLifecycle()
+    val follow by vm.follow.collectAsStateWithLifecycle()
+    val mapLayer by vm.mapLayer.collectAsStateWithLifecycle()
+    val styleUrl by vm.styleUrl.collectAsStateWithLifecycle()
 
-    Box(Modifier.fillMaxSize()) {
-        WanderLensMap(
-            camera = camera,
-            selectedPoint = selectedPoint,
-            onCameraIdle = vm::onMapCameraIdle,
-            onMapTap = vm::onMapTap,
-            onLoadStateChange = vm::onMapLoadStateChange,
-            retryToken = retryToken,
-            modifier = Modifier.fillMaxSize(),
+    var permission by remember { mutableStateOf<LocationPermissionState>(LocationPermissionState.Unknown) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        permission = LocationPermissionState.fromPermissions(
+            fineGranted = results[LocationPermissionState.PERMISSION_FINE_LOCATION] == true,
+            coarseGranted = results[LocationPermissionState.PERMISSION_COARSE_LOCATION] == true,
+            rationaleRequired = activity?.let {
+                ActivityCompat.shouldShowRequestPermissionRationale(
+                    it,
+                    LocationPermissionState.PERMISSION_FINE_LOCATION,
+                )
+            } ?: false,
+        )
+    }
+
+    val requestLocationPermission: () -> Unit = {
+        permissionLauncher.launch(
+            arrayOf(
+                LocationPermissionState.PERMISSION_FINE_LOCATION,
+                LocationPermissionState.PERMISSION_COARSE_LOCATION,
+            ),
+        )
+    }
+
+    // Initial read plus a re-read whenever the screen resumes (e.g. returning from settings).
+    LaunchedEffect(Unit) {
+        context.grantedLocationPermission()?.let { permission = it }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        context.grantedLocationPermission()?.let { permission = it }
+        vm.refreshLocation()
+    }
+
+    LaunchedEffect(permission) { vm.onPermissionChanged(permission) }
+
+    // Location tracking lives exactly as long as this destination is composed.
+    DisposableEffect(vm) {
+        vm.onScreenStarted()
+        onDispose { vm.onScreenStopped() }
+    }
+
+    val sheetState = rememberStandardBottomSheetState(
+        initialValue = SheetValue.PartiallyExpanded,
+        skipHiddenState = true,
+    )
+    val scaffoldState = rememberBottomSheetScaffoldState(bottomSheetState = sheetState)
+    val scope = rememberCoroutineScope()
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = maxHeight < CompactHeightThreshold
+        val peekHeight = if (compact) SheetPeekHeightCompact else SheetPeekHeight
+        val sheetMaxHeight = maxHeight * SheetMaxHeightFraction
+
+        // Measured, not guessed: the sheet reports its full height, which is exactly how far up
+        // the floating bottom controls have to move when it is expanded.
+        var sheetHeightPx by remember { mutableIntStateOf(0) }
+        val sheetHeight = with(LocalDensity.current) { sheetHeightPx.toDp() }
+
+        val sheetExpanded = sheetState.targetValue == SheetValue.Expanded
+        val bottomInset by animateDpAsState(
+            targetValue = if (sheetExpanded) sheetHeight else peekHeight,
+            label = "sheetInset",
         )
 
-        SearchOverlay(
-            query = query,
-            onQueryChange = vm::updateQuery,
-            modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 8.dp),
-        )
+        BottomSheetScaffold(
+            scaffoldState = scaffoldState,
+            sheetPeekHeight = peekHeight,
+            sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            sheetContainerColor = MaterialTheme.colorScheme.surface,
+            sheetDragHandle = null,
+            sheetSwipeEnabled = true,
+            containerColor = Color.Transparent,
+            sheetContent = {
+                ExploreSheet(
+                    expanded = sheetExpanded,
+                    onToggle = {
+                        scope.launch {
+                            if (sheetExpanded) sheetState.partialExpand() else sheetState.expand()
+                        }
+                    },
+                    selectedPoint = selectedPoint,
+                    locationSummary = location.summaryText(),
+                    onClearSelection = vm::clearSelectedPoint,
+                    onPlanner = onPlanner,
+                    onGuide = onGuide,
+                    onResetRegion = vm::resetToFallbackRegion,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = sheetMaxHeight)
+                        .onSizeChanged { sheetHeightPx = it.height },
+                )
+            },
+        ) { _ ->
+            Box(Modifier.fillMaxSize()) {
+                WanderLensMap(
+                    camera = camera,
+                    selectedPoint = selectedPoint,
+                    userLocation = location.activeFix,
+                    styleUrl = styleUrl,
+                    onCameraIdle = vm::onMapCameraIdle,
+                    onMapTap = vm::onMapTap,
+                    onUserMapInteraction = vm::onMapUserInteraction,
+                    onLoadStateChange = vm::onMapLoadStateChange,
+                    retryToken = retryToken,
+                    modifier = Modifier.fillMaxSize(),
+                )
 
-        CameraControls(
-            onZoomIn = { vm.zoomBy(1.0) },
-            onZoomOut = { vm.zoomBy(-1.0) },
-            onResetNorth = vm::resetNorth,
-            onResetRegion = vm::resetToFallbackRegion,
-            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
-        )
+                // Top cluster: search row first, then the controls, so nothing can overlap.
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SearchBar(
+                            query = query,
+                            onQueryChange = vm::updateQuery,
+                            modifier = Modifier.weight(1f),
+                        )
+                        ProfileButton(onClick = onProfile, modifier = Modifier.padding(start = 8.dp))
+                    }
 
-        ExploreBottomPanel(
-            selectedPoint = selectedPoint,
-            onClearSelection = vm::clearSelectedPoint,
-            onPlanner = onPlanner,
-            onGuide = onGuide,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
-        )
+                    location.banner()?.let { banner ->
+                        LocationBannerCard(
+                            banner = banner,
+                            onAction = { action ->
+                                when (action) {
+                                    LocationBannerAction.REQUEST_PERMISSION -> requestLocationPermission()
+                                    LocationBannerAction.OPEN_APP_SETTINGS -> context.openAppSettings()
+                                    LocationBannerAction.OPEN_LOCATION_SETTINGS -> context.openLocationSettings()
+                                    LocationBannerAction.NONE -> Unit
+                                }
+                            },
+                        )
+                    }
 
-        when (val state = mapLoadState) {
-            is UiState.Loading -> MapStatusOverlay(
-                modifier = Modifier.align(Alignment.Center),
-                title = "Loading map",
-                body = "Fetching the OpenFreeMap Liberty style.",
-                showProgress = true,
-            )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        MapControls(
+                            layer = mapLayer,
+                            onSelectStyle = vm::selectMapStyle,
+                            onZoomIn = { vm.zoomBy(1.0) },
+                            onZoomOut = { vm.zoomBy(-1.0) },
+                            onResetNorth = vm::resetNorth,
+                            showZoom = !compact,
+                        )
+                    }
+                }
 
-            is UiState.Error -> MapStatusOverlay(
-                modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                title = "Map unavailable",
-                body = state.message,
-                actionLabel = "Retry",
-                onAction = vm::retryMapLoad,
-            )
+                // Bottom cluster: rides on top of the sheet, whatever its height.
+                LocateMeButton(
+                    isFollowing = follow.isFollowing,
+                    enabled = location.canLocate,
+                    onClick = vm::locateMe,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 12.dp, bottom = bottomInset + 12.dp),
+                )
 
-            else -> Unit
+                AttributionChip(
+                    text = mapLayer.attribution,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 12.dp, bottom = bottomInset + 12.dp),
+                )
+
+                when (val state = mapLoadState) {
+                    is UiState.Loading -> MapStatusOverlay(
+                        modifier = Modifier.align(Alignment.Center),
+                        title = "Loading map",
+                        body = mapLayer.loadingMessage,
+                        showProgress = true,
+                    )
+
+                    is UiState.Error -> MapStatusOverlay(
+                        modifier = Modifier.align(Alignment.Center).padding(24.dp),
+                        title = "Map unavailable",
+                        body = state.message,
+                        actionLabel = "Retry",
+                        onAction = vm::retryMapLoad,
+                        // A failing satellite layer must never trap the user: Default stays one tap away.
+                        secondaryActionLabel = if (mapLayer.selected == MapStyle.DEFAULT) null else "Use default map",
+                        onSecondaryAction = { vm.selectMapStyle(MapStyle.DEFAULT) },
+                    )
+
+                    else -> Unit
+                }
+            }
         }
     }
 }
 
+/** Compact search field: one line, no floating label, no supporting text. */
 @Composable
-private fun SearchOverlay(
+private fun SearchBar(
     query: String,
     onQueryChange: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        modifier = modifier,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surface,
         tonalElevation = 3.dp,
-        shadowElevation = 2.dp,
+        shadowElevation = 3.dp,
     ) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            label = { Text("What do you want to explore?") },
-            supportingText = { Text("Draft only · search arrives in P3/P5") },
-            singleLine = true,
-        )
+        Row(
+            modifier = Modifier.heightIn(min = 48.dp).padding(start = 14.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Default.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+            Box(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = "Search places (draft)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Search places" },
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun CameraControls(
+private fun ProfileButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.size(48.dp),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+        shadowElevation = 3.dp,
+    ) {
+        IconButton(onClick = onClick) {
+            Icon(
+                imageVector = Icons.Default.Person,
+                contentDescription = "Profile",
+                modifier = Modifier.size(22.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Upper-right cluster. Layers and Reset North are grouped; zoom is a single compact pill so the
+ * column reads as two elements instead of four, and it is dropped entirely on short screens
+ * (pinch-to-zoom remains available).
+ */
+@Composable
+private fun MapControls(
+    layer: MapLayerState,
+    onSelectStyle: (MapStyle) -> Unit,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
     onResetNorth: () -> Unit,
-    onResetRegion: () -> Unit,
+    showZoom: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        MapControlButton(label = "Zoom in", onClick = onZoomIn) {
-            Text("+", style = MaterialTheme.typography.titleMedium)
-        }
-        MapControlButton(label = "Zoom out", onClick = onZoomOut) {
-            Text("−", style = MaterialTheme.typography.titleMedium)
-        }
+        MapLayerControl(layer = layer, onSelectStyle = onSelectStyle)
         MapControlButton(label = "Reset bearing to north", onClick = onResetNorth) {
             Text("N", style = MaterialTheme.typography.labelLarge)
         }
-        MapControlButton(label = "Recenter on Surabaya", onClick = onResetRegion) {
-            Icon(Icons.Default.Place, contentDescription = null)
+        if (showZoom) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 3.dp,
+                shadowElevation = 2.dp,
+            ) {
+                Column {
+                    ZoomButton(label = "Zoom in", symbol = "+", onClick = onZoomIn)
+                    HorizontalDivider(Modifier.width(28.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                    ZoomButton(label = "Zoom out", symbol = "−", onClick = onZoomOut)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ZoomButton(label: String, symbol: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(48.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(symbol, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+/**
+ * Layers control: an icon button (no text label eating map width) opening a compact map-type
+ * selector. A layer that needs a key that was not configured is shown but disabled.
+ */
+@Composable
+private fun MapLayerControl(
+    layer: MapLayerState,
+    onSelectStyle: (MapStyle) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box(modifier) {
+        MapControlButton(
+            label = "Map layer: ${layer.selected.label}",
+            onClick = { expanded = true },
+        ) {
+            Icon(
+                imageVector = LayersIcon,
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            MapStyle.entries.forEach { style ->
+                DropdownMenuItem(
+                    text = { Text(style.label) },
+                    enabled = layer.isEnabled(style),
+                    trailingIcon = if (style == layer.selected) {
+                        { Text("✓", style = MaterialTheme.typography.labelLarge) }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelectStyle(style)
+                    },
+                )
+            }
+            if (!layer.satelliteConfigured) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "Satellite needs a MapTiler key",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    },
+                    enabled = false,
+                    onClick = {},
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocateMeButton(
+    isFollowing: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val background = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant
+        isFollowing -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        isFollowing -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.primary
+    }
+    Surface(
+        modifier = modifier.size(56.dp),
+        shape = CircleShape,
+        color = background,
+        tonalElevation = 3.dp,
+        shadowElevation = 4.dp,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .semantics {
+                    contentDescription =
+                        if (isFollowing) "Following your position" else "Centre on your position"
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            CompositionLocalProvider(LocalContentColor provides contentColor) {
+                Icon(
+                    imageVector = Icons.Default.LocationOn,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Attribution sits on the map, above the sheet, independent of the sheet's content so it can never
+ * be pushed out of view or covered by a panel.
+ */
+@Composable
+private fun AttributionChip(text: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.widthIn(max = 240.dp),
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+        tonalElevation = 1.dp,
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * Collapsible information sheet.
+ *
+ * Collapsed it is a single status row (location + a hint); expanded it swaps between the selected
+ * coordinate and the general exploration actions. Both states share the same header, so the peek
+ * height never changes when the content changes.
+ */
+@Composable
+private fun ExploreSheet(
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    selectedPoint: GeoPoint?,
+    locationSummary: String,
+    onClearSelection: () -> Unit,
+    onPlanner: () -> Unit,
+    onGuide: () -> Unit,
+    onResetRegion: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier
+                    .width(32.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(role = Role.Button, onClick = onToggle)
+                .padding(start = 16.dp, end = 8.dp, bottom = 10.dp)
+                .semantics {
+                    contentDescription = if (expanded) "Collapse details" else "Expand details"
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Default.LocationOn,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Text(
+                    text = locationSummary,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = if (selectedPoint == null) {
+                        "Tap the map to drop a pin"
+                    } else {
+                        "Selected coordinate"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = if (expanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+
+        AnimatedVisibility(visible = expanded) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SheetContent(
+                    selectedPoint = selectedPoint,
+                    onClearSelection = onClearSelection,
+                    onPlanner = onPlanner,
+                    onGuide = onGuide,
+                    onResetRegion = onResetRegion,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetContent(
+    selectedPoint: GeoPoint?,
+    onClearSelection: () -> Unit,
+    onPlanner: () -> Unit,
+    onGuide: () -> Unit,
+    onResetRegion: () -> Unit,
+) {
+    Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (selectedPoint == null) {
+            Text(
+                text = "Tap anywhere on the map to drop a pin and read its coordinates.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onPlanner, modifier = Modifier.weight(1f)) {
+                    Text("AI Planner")
+                }
+                OutlinedButton(onClick = onGuide, modifier = Modifier.weight(1f)) {
+                    Text("Tour Guide")
+                }
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Selected coordinate", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = selectedPoint.toDisplayString(),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                }
+                TextButton(onClick = onClearSelection) {
+                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text("Clear", modifier = Modifier.padding(start = 4.dp))
+                }
+            }
+            Text(
+                text = "Place details and directions arrive in P3.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        TextButton(onClick = onResetRegion, modifier = Modifier.fillMaxWidth()) {
+            Text("Back to Surabaya")
+        }
+    }
+}
+
+@Composable
+private fun LocationBannerCard(
+    banner: LocationBanner,
+    onAction: (LocationBannerAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        tonalElevation = 2.dp,
+        shadowElevation = 1.dp,
+    ) {
+        Column(Modifier.padding(start = 14.dp, end = 8.dp, top = 10.dp, bottom = 4.dp)) {
+            Text(
+                text = banner.title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Text(
+                text = banner.body,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            banner.actionLabel?.let { label ->
+                TextButton(onClick = { onAction(banner.action) }) { Text(label) }
+            }
         }
     }
 }
@@ -159,63 +754,36 @@ private fun CameraControls(
 private fun MapControlButton(
     label: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    active: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    Box(
-        modifier = Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surface)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
-        content()
+    val background = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant
+        active -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surface
     }
-}
-
-@Composable
-private fun ExploreBottomPanel(
-    selectedPoint: GeoPoint?,
-    onClearSelection: () -> Unit,
-    onPlanner: () -> Unit,
-    onGuide: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+    val contentColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        active -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurface
+    }
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        modifier = modifier.size(48.dp),
+        shape = CircleShape,
+        color = background,
         tonalElevation = 3.dp,
-        shadowElevation = 4.dp,
+        shadowElevation = 2.dp,
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Place, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                    Text(
-                        text = if (selectedPoint == null) "No pin yet" else "Selected coordinate",
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    Text(
-                        text = selectedPoint?.toDisplayString() ?: "Tap the map to drop a pin",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-                if (selectedPoint != null) {
-                    IconButton(onClick = onClearSelection) {
-                        Icon(Icons.Default.Close, contentDescription = "Clear pin")
-                    }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onPlanner, modifier = Modifier.weight(1f)) { Text("AI Planner") }
-                OutlinedButton(onClick = onGuide, modifier = Modifier.weight(1f)) { Text("Tour Guide") }
-            }
-            Text(
-                text = "Map data: OpenFreeMap © OpenMapTiles · © OpenStreetMap contributors",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
+        ) {
+            CompositionLocalProvider(LocalContentColor provides contentColor) { content() }
         }
     }
 }
@@ -228,6 +796,8 @@ private fun MapStatusOverlay(
     showProgress: Boolean = false,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
+    secondaryActionLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null,
 ) {
     Surface(
         modifier = modifier.widthIn(max = 320.dp),
@@ -246,6 +816,82 @@ private fun MapStatusOverlay(
             if (actionLabel != null && onAction != null) {
                 Button(onClick = onAction) { Text(actionLabel) }
             }
+            if (secondaryActionLabel != null && onSecondaryAction != null) {
+                TextButton(onClick = onSecondaryAction) { Text(secondaryActionLabel) }
+            }
         }
     }
+}
+
+/**
+ * Minimal stacked-layers glyph. Drawn locally instead of pulling in `material-icons-extended`,
+ * which would add several megabytes for a single icon.
+ */
+private val LayersIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "WanderLensLayers",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12f, 3f)
+            lineTo(2f, 8.5f)
+            lineTo(12f, 14f)
+            lineTo(22f, 8.5f)
+            close()
+            moveTo(4.4f, 12.2f)
+            lineTo(12f, 16.4f)
+            lineTo(19.6f, 12.2f)
+            lineTo(22f, 13.5f)
+            lineTo(12f, 18.9f)
+            lineTo(2f, 13.5f)
+            close()
+            moveTo(4.4f, 16.1f)
+            lineTo(12f, 20.3f)
+            lineTo(19.6f, 16.1f)
+            lineTo(22f, 17.4f)
+            lineTo(12f, 22.8f)
+            lineTo(2f, 17.4f)
+            close()
+        }
+    }.build()
+}
+
+/**
+ * Permission already granted? `null` means "not granted", so the caller keeps whatever denial
+ * state the launcher reported instead of silently falling back to [LocationPermissionState.Unknown].
+ */
+private fun Context.grantedLocationPermission(): LocationPermissionState? {
+    val fine = ContextCompat.checkSelfPermission(
+        this,
+        LocationPermissionState.PERMISSION_FINE_LOCATION,
+    ) == PackageManager.PERMISSION_GRANTED
+    val coarse = ContextCompat.checkSelfPermission(
+        this,
+        LocationPermissionState.PERMISSION_COARSE_LOCATION,
+    ) == PackageManager.PERMISSION_GRANTED
+    if (!fine && !coarse) return null
+    return LocationPermissionState.fromPermissions(fine, coarse, rationaleRequired = false)
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private fun Context.openAppSettings() {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", packageName, null),
+    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { startActivity(intent) }
+}
+
+private fun Context.openLocationSettings() {
+    val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { startActivity(intent) }
 }

@@ -1,12 +1,14 @@
-# WanderLens — P2.1 Map Foundation
+# WanderLens — P2.3.1 Map & Layer Switcher
 
 **WanderLens: AI-Powered Open World Travel Companion**
 Package / applicationId: `com.deradoesstuff.wanderlens`
 
 Android-only app, Kotlin + Jetpack Compose, single `:app` module.
-**A real MapLibre map on OpenFreeMap Liberty is implemented. GPS/location,
-sensors, camera, AI, backend and storage are not implemented yet.** All feature
-screens other than Explore are intentional placeholders.
+**A real MapLibre map with a Default (OpenFreeMap Liberty) / Satellite (MapTiler)
+layer switcher, plus foreground GPS location (user dot, accuracy circle, follow
+mode) are implemented. Sensors/compass, camera, AI, backend and storage are not
+implemented yet.** All feature screens other than Explore are intentional
+placeholders.
 
 ---
 
@@ -24,6 +26,7 @@ screens other than Explore are intentional placeholders.
 | Navigation Compose | 2.9.0 |
 | Lifecycle | 2.9.0 |
 | MapLibre Native | 13.8.0 |
+| Play Services Location | 21.4.0 |
 | versionCode / versionName | 1 / 0.1.0 |
 
 Notes:
@@ -84,7 +87,7 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 ### Implemented
 - Single-activity Compose app with edge-to-edge layout (`MainActivity.kt`).
 - Material 3 light & dark theme with a custom green palette (`core/designsystem/Theme.kt`).
-- Scaffold with dynamic top bar, back navigation, and profile action (`core/navigation/WanderLensApp.kt`).
+- Scaffold with dynamic top bar, back navigation, and profile action (`core/navigation/WanderLensApp.kt`). The top bar is hidden on Explore, where the map uses the full height and Profile moves into the overlay row.
 - Bottom navigation with 5 tabs and saved/restored tab state.
 - `UiState` sealed interface for async state (`core/common/UiState.kt`).
 - **Explore map** — MapLibre `MapView` hosted in Compose with full lifecycle
@@ -93,19 +96,41 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
   controls, loading + error + retry states, and permanent OpenFreeMap attribution.
 - Framework-free `GeoPoint`, `FallbackRegion` (Surabaya viewport) and
   `MapCameraState` models.
+- **Location** — foreground Fused Location Provider behind a `LocationProvider`
+  interface (`data/location/FusedLocationProviderImpl.kt`), precise and
+  approximate permission handling, framework-free `UserLocation` (point,
+  accuracy, timestamp, optional bearing/speed), and distinct states for
+  permission denied, permanently denied, location services off, Play Services
+  missing, stale fix and provider failure. Tracking runs only while Explore is
+  composed; no background location, no logging, no persistence.
+- **Map & location integration** — blue user dot, accuracy circle derived from
+  the reported radius, one-off automatic centring on the first suitable fix,
+  "Locate Me" control, follow mode that is cancelled by any map gesture and can
+  be re-enabled, and a location status banner plus one-line summary.
+- **Map layer switcher** — Default (OpenFreeMap Liberty) and Satellite (MapTiler)
+  behind a `MapStyle` enum, with the style URL, provider attribution and key
+  requirement owned in one place. Switching re-applies the style on the same
+  `MapView`; camera, pin, user fix and follow mode are preserved, and a style
+  request id discards stale callbacks. A missing MapTiler key disables Satellite
+  without affecting the Default map.
+- **Map-first Explore layout** — compact floating search bar with a Profile
+  action, an upper-right cluster holding the Layers icon and Reset North (with a
+  compact zoom pill, dropped on short screens), Locate Me above the sheet, an
+  attribution chip pinned to the map, and a collapsible Material 3 bottom sheet
+  that selects between selected-coordinate details and general actions. The
+  sheet reports its measured height, so the floating bottom controls move with
+  it and nothing overlaps in either state.
 
 ### Partially implemented
-- **Explore** — map-first layout with the P1 search field and the AI Planner /
-  Tour Guide entry points as overlays. Search is still not wired to any data
-  source.
+- **Explore** — the layout is finalised, but the search bar is still not wired to
+  any data source (P3/P5).
 
 ### Placeholder only
 - **Planner**, **Lens**, **Quest**, **Trips**, **Profile**, **Guide** — all render
   the shared `FeatureScreen` placeholder. No logic behind them.
 
 ### Not implemented
-- GPS/location, sensors/compass, camera, backend, AI, local persistence,
-  authentication.
+- Sensors/compass, camera, backend, AI, local persistence, authentication.
 
 ---
 
@@ -114,17 +139,58 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 | Check | Status |
 |---|---|
 | `:app:assembleDebug` | PASS (via Gradle Wrapper) |
-| `:app:testDebugUnitTest` | PASS — 4 tests |
-| `:app:lintDebug` | PASS — 0 errors, 13 warnings (version-availability + `allowBackup` deprecation) |
+| `:app:testDebugUnitTest` | PASS — 76 tests, 0 failures |
+| `:app:lintDebug` | PASS — 0 errors, 12 warnings (version-availability + `allowBackup` deprecation) |
 | Device smoke test (P1 navigation, theme, edge-to-edge) | PASS — confirmed by the project owner on a physical device |
 | Device smoke test (P2.1 map, gestures, marker, camera controls) | PASS — 15 checks confirmed by the project owner |
+| Device smoke test (P2.2/P2.3 location) | **PARTIAL** — app installs, launches and renders the map + permission banner without crashing; permission grant, user dot, accuracy circle and follow mode are **not yet verified at runtime** |
+| Device smoke test (P2.3.1 layer switcher, Default layer) | PASS — map renders, layer icon control, attribution, `logcat` clean |
+| Device smoke test (P2.3.1 Satellite layer) | PASS — MapTiler imagery renders with the key from `local.properties`; attribution switches to the MapTiler/Maxar line |
+| Device smoke test (Explore map-first layout) | PASS — no overlap between search bar, banner, layer/north/zoom cluster, Locate Me, attribution and the sheet peek (1080×2400 @ 440 dpi) |
+| Small-screen / landscape / font-scale matrix | **NOT RUN** — device blocks `wm size`, `wm density` and input injection |
 | Airplane-mode / map load failure + retry | **NOT VERIFIED** |
+
+---
+
+## Configuration
+
+The Default layer needs no configuration. The Satellite layer needs a MapTiler
+key, which is **never** committed:
+
+```properties
+# local.properties  (git-ignored)
+MAPTILER_API_KEY=your_maptiler_key
+```
+
+Also accepted: the Gradle property `MAPTILER_API_KEY` or the environment variable
+of the same name. The value becomes `BuildConfig.MAPTILER_API_KEY`. Because the
+key is resolved during configuration, `local.properties` is declared as an input
+of the `generate*BuildConfig` tasks — otherwise an added key would silently keep
+the stale (empty) value.
+
+> [!WARNING]
+> A `BuildConfig` field is compiled into the APK and can be extracted, so the key
+> is **public**. Use a dedicated Android key, restrict it with the **Allowed
+> User-Agent** rule (the app sends MapLibre's default user agent), monitor usage
+> and rotate it on anomaly. Allowed-origin/referer rules do **not** protect a
+> native client. Moving the key behind a backend proxy is a P4 task.
+> Details: [docs/P2.3.1_MAP_LAYER_SWITCHER.md](docs/P2.3.1_MAP_LAYER_SWITCHER.md).
 
 ---
 
 ## Known limitations
 
+- The Explore layout was only exercised on one screen size; small screens,
+  landscape and large font scales still need a manual pass (the test device
+  blocks `wm size`/`wm density`).
+- The MapTiler key is extractable from the APK; see Configuration above.
+- Location runtime verification is incomplete: the ADB shell on the available
+  test device refuses `pm grant` and input injection, so the granted-permission
+  path, user dot, accuracy circle and follow mode were not exercised.
 - Map load failure / retry is implemented but has not been exercised at runtime.
+- Location is foreground-only; there is no background tracking and no location
+  history. A fix older than 10 minutes is shown as "last known" and never moves
+  the camera.
 - Camera position is not persisted across process death (the ViewModel is
   authoritative; the `Bundle` round-trip is best-effort).
 - OpenFreeMap's public instance has no SLA; revisit before public release.
@@ -150,3 +216,5 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 - P1 audit record: [docs/P1_AUDIT_REPORT.md](docs/P1_AUDIT_REPORT.md).
 - P2 technical plan: [docs/P2_IMPLEMENTATION_PLAN.md](docs/P2_IMPLEMENTATION_PLAN.md).
 - P2.1 report: [docs/P2.1_MAP_FOUNDATION_REPORT.md](docs/P2.1_MAP_FOUNDATION_REPORT.md).
+- P2.2–P2.3 report: [docs/P2.2-P2.3_LOCATION_REPORT.md](docs/P2.2-P2.3_LOCATION_REPORT.md).
+- P2.3.1 report: [docs/P2.3.1_MAP_LAYER_SWITCHER.md](docs/P2.3.1_MAP_LAYER_SWITCHER.md).

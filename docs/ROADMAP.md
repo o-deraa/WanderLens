@@ -30,9 +30,21 @@ and [P2.2-P2.3_LOCATION_REPORT.md](P2.2-P2.3_LOCATION_REPORT.md).
       attribution. Build, tests, lint pass; 15 runtime checks confirmed on a
       physical device. Airplane-mode retry still unverified.
 - [ ] **P2.2 Location foundation** — foreground permissions, Fused Location
-      Provider, permission/availability/staleness states.
+      Provider, permission/availability/staleness states. Implemented and
+      unit-tested; runtime checks pending.
 - [ ] **P2.3 Map & location integration** — user marker, accuracy circle,
-      Locate Me, follow mode.
+      Locate Me, follow mode. Implemented and unit-tested; runtime checks
+      pending.
+- [x] **P2.3.1 Map layer switcher** — Default (OpenFreeMap Liberty) and
+      Satellite (MapTiler) behind a pure `MapStyle` enum; style re-applied on
+      the same `MapView` with stale-callback protection, camera/pin/GPS/follow
+      preserved, per-provider attribution, key-gated Satellite with graceful
+      fallback. Build, tests, lint pass; both layers verified on device.
+- [x] **P2.3.2 Explore UI remediation** — map-first layout: floating search bar,
+      upper-right Layers/Reset North cluster, separate Locate Me, collapsible
+      bottom sheet with measured height, attribution chip pinned to the map.
+      Verified on device (1080×2400 @ 440 dpi); small-screen, landscape and
+      large-font passes still manual.
 - [ ] **P2.4 Device sensors** — rotation-vector compass with
       accelerometer/magnetometer fallback.
 - [ ] **P2.5 Explore integration** — final map-first layout, compass and status
@@ -41,3 +53,4 @@ and [P2.2-P2.3_LOCATION_REPORT.md](P2.2-P2.3_LOCATION_REPORT.md).
       physical device.
 
 P2 technical plan: [P2_IMPLEMENTATION_PLAN.md](P2_IMPLEMENTATION_PLAN.md).
+P2.3.1 layer switcher: [P2.3.1_MAP_LAYER_SWITCHER.md](P2.3.1_MAP_LAYER_SWITCHER.md).
