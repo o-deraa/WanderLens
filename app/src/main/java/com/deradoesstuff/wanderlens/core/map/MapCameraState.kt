@@ -23,6 +23,16 @@ data class MapCameraState(
     fun facingNorth(): MapCameraState = copy(bearing = 0.0, tilt = 0.0)
 
     /**
+     * Moves the camera target to [point], optionally changing zoom (clamped).
+     * Used by follow mode and "Locate Me"; bearing and tilt are preserved so the map does not
+     * unexpectedly snap north while tracking.
+     */
+    fun centeredOn(point: GeoPoint, zoom: Double? = null): MapCameraState = copy(
+        target = point,
+        zoom = (zoom ?: this.zoom).coerceIn(MIN_ZOOM, MAX_ZOOM),
+    )
+
+    /**
      * True when [other] describes the same viewport within [tolerance].
      * Used to avoid re-animating the map after the camera echo from the SDK.
      */

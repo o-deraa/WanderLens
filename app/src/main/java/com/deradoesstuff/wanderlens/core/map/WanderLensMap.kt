@@ -20,6 +20,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.deradoesstuff.wanderlens.core.common.UiState
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
+import com.deradoesstuff.wanderlens.domain.model.UserLocation
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import org.maplibre.android.MapLibre
@@ -31,21 +32,31 @@ import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
+import org.maplibre.geojson.Polygon
 
 /**
- * OpenFreeMap Liberty style (D03). No API key is involved.
+ * Style URLs, attribution and key requirements live in [MapStyle]; this host only receives the
+ * resolved URL so it never needs to know which provider is active.
  */
-private const val LIBERTY_STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
-
 private const val SELECTION_SOURCE_ID = "wanderlens-selection"
 private const val SELECTION_LAYER_ID = "wanderlens-selection-marker"
+
+private const val USER_SOURCE_ID = "wanderlens-user-location"
+private const val USER_LAYER_ID = "wanderlens-user-location-dot"
+private const val ACCURACY_SOURCE_ID = "wanderlens-user-accuracy"
+private const val ACCURACY_LAYER_ID = "wanderlens-user-accuracy-area"
+
 private const val SELECTION_COLOR = "#23634F"
 private const val SELECTION_STROKE_COLOR = "#FFFFFFFF"
+
+/** Standard "you are here" blue, deliberately distinct from the green selection pin. */
+private const val USER_COLOR = "#1E88E5"
 
 private const val CAMERA_ANIMATION_MS = 500
 private const val STYLE_LOAD_TIMEOUT_MS = 20_000L
@@ -54,17 +65,24 @@ private const val STYLE_LOAD_TIMEOUT_MS = 20_000L
  * Hosts a MapLibre [MapView] inside Compose.
  *
  * This is the only file that touches the map SDK; `ExploreViewModel` only ever sees
- * [MapCameraState] and [GeoPoint]. The `MapView` is created with `remember`, so it lives
- * exactly as long as this composable: leaving the Explore destination disposes it and the
- * native peer with it. All callbacks are nulled out before disposal so a late style or
+ * [MapCameraState], [GeoPoint] and [UserLocation]. The `MapView` is created with `remember`, so
+ * it lives exactly as long as this composable: leaving the Explore destination disposes it and
+ * the native peer with it. All callbacks are nulled out before disposal so a late style or
  * camera callback cannot touch a destroyed map.
+ *
+ * [userLocation] is a real device fix only. The Surabaya fallback region is a camera position and
+ * is never passed here, so no "you are here" dot can be drawn for it.
  */
 @Composable
 fun WanderLensMap(
     camera: MapCameraState,
     selectedPoint: GeoPoint?,
+    userLocation: UserLocation?,
+    /** Fully resolved style URL, e.g. Liberty or MapTiler satellite with the key appended. */
+    styleUrl: String,
     onCameraIdle: (MapCameraState) -> Unit,
     onMapTap: (GeoPoint) -> Unit,
+    onUserMapInteraction: () -> Unit,
     onLoadStateChange: (UiState<Unit>) -> Unit,
     modifier: Modifier = Modifier,
     retryToken: Int = 0,
@@ -75,6 +93,7 @@ fun WanderLensMap(
     // Always invoke the latest callbacks without restarting the map listeners.
     val currentOnCameraIdle by rememberUpdatedState(onCameraIdle)
     val currentOnMapTap by rememberUpdatedState(onMapTap)
+    val currentOnUserMapInteraction by rememberUpdatedState(onUserMapInteraction)
     val currentOnLoadStateChange by rememberUpdatedState(onLoadStateChange)
     val currentCamera by rememberUpdatedState(camera)
 
@@ -127,28 +146,25 @@ fun WanderLensMap(
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
 
-    fun loadStyle(map: MapLibreMap) {
-        bridge.styleLoaded = false
-        bridge.styleLoadFailed = false
+    /**
+     * Applies [url] to the existing map. Each call bumps a request id, so a style that finishes
+     * loading after the user already switched again is ignored instead of overwriting the newer
+     * style, its layers, or the load state.
+     */
+    fun loadStyle(map: MapLibreMap, url: String) {
+        val requestId = bridge.beginStyleRequest()
         style = null
         currentOnLoadStateChange(UiState.Loading)
         try {
-            map.setStyle(Style.Builder().fromUri(LIBERTY_STYLE_URL)) { loadedStyle ->
-                if (bridge.isDetached) return@setStyle
-                loadedStyle.addSource(GeoJsonSource(SELECTION_SOURCE_ID))
-                loadedStyle.addLayer(
-                    CircleLayer(SELECTION_LAYER_ID, SELECTION_SOURCE_ID).withProperties(
-                        PropertyFactory.circleColor(SELECTION_COLOR),
-                        PropertyFactory.circleRadius(8f),
-                        PropertyFactory.circleStrokeColor(SELECTION_STROKE_COLOR),
-                        PropertyFactory.circleStrokeWidth(3f),
-                    ),
-                )
+            map.setStyle(Style.Builder().fromUri(url)) { loadedStyle ->
+                if (!bridge.isCurrent(requestId)) return@setStyle
+                addOverlayLayers(loadedStyle)
                 bridge.styleLoaded = true
                 style = loadedStyle
                 currentOnLoadStateChange(UiState.Success(Unit))
             }
         } catch (error: Exception) {
+            if (!bridge.isCurrent(requestId)) return
             bridge.styleLoadFailed = true
             currentOnLoadStateChange(UiState.Error(error.message ?: "Unable to load the map style"))
         }
@@ -163,6 +179,13 @@ fun WanderLensMap(
                 isRotateGesturesEnabled = true
                 isTiltGesturesEnabled = true
                 isDoubleTapGesturesEnabled = true
+                // MapLibre draws its own compass in the top-right corner and its logo in the
+                // bottom-left. Both sit *under* the Compose overlay and showed through as dark
+                // circular artefacts behind the Profile button / attribution chip. The app owns
+                // both affordances instead: a Compose compass control and an attribution chip.
+                isCompassEnabled = false
+                isLogoEnabled = false
+                isAttributionEnabled = false
             }
             // First position is applied without animation so the map opens where expected.
             map.cameraPosition = currentCamera.toCameraPosition()
@@ -170,6 +193,12 @@ fun WanderLensMap(
             map.addOnMapClickListener { latLng ->
                 currentOnMapTap(GeoPoint.clamped(latLng.latitude, latLng.longitude))
                 true
+            }
+            // Only a gesture counts as "the user took over"; our own animations do not.
+            map.addOnCameraMoveStartedListener { reason ->
+                if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
+                    currentOnUserMapInteraction()
+                }
             }
             map.addOnCameraIdleListener {
                 val reported = map.cameraPosition.toMapCameraStateOrNull()
@@ -179,15 +208,16 @@ fun WanderLensMap(
                 }
             }
             mapView.addOnDidFailLoadingMapListener { message ->
+                // Only report the failure of the style that is still the current request.
+                if (bridge.styleLoaded) return@addOnDidFailLoadingMapListener
                 bridge.styleLoadFailed = true
                 currentOnLoadStateChange(UiState.Error(message.ifBlank { "The map style failed to load" }))
             }
             mapLibreMap = map
-            loadStyle(map)
         }
     }
 
-    // Apply camera changes that did not come from the map itself (controls, reset).
+    // Apply camera changes that did not come from the map itself (controls, follow mode, reset).
     LaunchedEffect(camera, mapLibreMap) {
         val map = mapLibreMap ?: return@LaunchedEffect
         if (bridge.isDetached) return@LaunchedEffect
@@ -200,14 +230,22 @@ fun WanderLensMap(
         )
     }
 
-    // Retry re-applies the style on the existing map instead of recreating it.
+    // (Re)applies the requested style on the existing map. A layer switch only changes the URL:
+    // the same MapView, camera, gestures and overlay state are reused, and the overlay layers are
+    // re-created by [loadStyle] on the freshly loaded style.
+    LaunchedEffect(styleUrl, mapLibreMap) {
+        val map = mapLibreMap ?: return@LaunchedEffect
+        loadStyle(map, styleUrl)
+    }
+
+    // Retry re-applies the current style on the existing map instead of recreating it.
     LaunchedEffect(retryToken) {
         if (retryToken == 0) return@LaunchedEffect
-        mapLibreMap?.let { loadStyle(it) }
+        mapLibreMap?.let { loadStyle(it, styleUrl) }
     }
 
     // Offline devices may never call back at all; surface a recoverable error.
-    LaunchedEffect(retryToken, mapLibreMap) {
+    LaunchedEffect(styleUrl, retryToken, mapLibreMap) {
         if (mapLibreMap == null || bridge.styleLoaded) return@LaunchedEffect
         delay(STYLE_LOAD_TIMEOUT_MS.milliseconds)
         if (!bridge.styleLoaded && !bridge.styleLoadFailed && !bridge.isDetached) {
@@ -224,6 +262,15 @@ fun WanderLensMap(
         source.setGeoJson(selectedPoint.toFeatureCollection())
     }
 
+    // Keep the user dot and accuracy area in sync with the real device fix.
+    LaunchedEffect(userLocation, style) {
+        val loadedStyle = style ?: return@LaunchedEffect
+        val userSource = loadedStyle.getSourceAs<GeoJsonSource>(USER_SOURCE_ID) ?: return@LaunchedEffect
+        val accuracySource = loadedStyle.getSourceAs<GeoJsonSource>(ACCURACY_SOURCE_ID) ?: return@LaunchedEffect
+        userSource.setGeoJson(userLocation.toPointFeatureCollection())
+        accuracySource.setGeoJson(userLocation.toAccuracyFeatureCollection())
+    }
+
     AndroidView(factory = { mapView }, modifier = modifier)
 }
 
@@ -237,6 +284,19 @@ private class MapBridge {
     var styleLoadFailed: Boolean = false
     var lastAppliedCamera: MapCameraState? = null
     var isDetached: Boolean = false
+
+    /** Id of the most recently requested style; bumped on every load so older callbacks are stale. */
+    private var styleRequestId: Int = 0
+
+    fun beginStyleRequest(): Int {
+        styleRequestId += 1
+        styleLoaded = false
+        styleLoadFailed = false
+        return styleRequestId
+    }
+
+    /** True only while [requestId] is still the newest request and the map is alive. */
+    fun isCurrent(requestId: Int): Boolean = !isDetached && requestId == styleRequestId
 
     fun detach() {
         isDetached = true
@@ -259,6 +319,43 @@ private class MapMemoryCallbacks(private val mapView: MapView) : ComponentCallba
     override fun onTrimMemory(level: Int) = Unit
 }
 
+/**
+ * Re-creates the WanderLens overlay sources and layers on a freshly loaded style.
+ *
+ * Called on first load *and* after every style switch, because a new style discards everything
+ * added to the previous one. The data itself is re-applied by the `LaunchedEffect`s that observe
+ * the [Style] instance, so the selection pin, user dot and accuracy area come back unchanged.
+ */
+private fun addOverlayLayers(loadedStyle: Style) {
+    loadedStyle.addSource(GeoJsonSource(ACCURACY_SOURCE_ID))
+    loadedStyle.addSource(GeoJsonSource(USER_SOURCE_ID))
+    loadedStyle.addSource(GeoJsonSource(SELECTION_SOURCE_ID))
+    // Bottom to top: accuracy area, user dot, selection pin.
+    loadedStyle.addLayer(
+        FillLayer(ACCURACY_LAYER_ID, ACCURACY_SOURCE_ID).withProperties(
+            PropertyFactory.fillColor(USER_COLOR),
+            PropertyFactory.fillOpacity(0.16f),
+            PropertyFactory.fillOutlineColor(USER_COLOR),
+        ),
+    )
+    loadedStyle.addLayer(
+        CircleLayer(USER_LAYER_ID, USER_SOURCE_ID).withProperties(
+            PropertyFactory.circleColor(USER_COLOR),
+            PropertyFactory.circleRadius(7f),
+            PropertyFactory.circleStrokeColor(SELECTION_STROKE_COLOR),
+            PropertyFactory.circleStrokeWidth(3f),
+        ),
+    )
+    loadedStyle.addLayer(
+        CircleLayer(SELECTION_LAYER_ID, SELECTION_SOURCE_ID).withProperties(
+            PropertyFactory.circleColor(SELECTION_COLOR),
+            PropertyFactory.circleRadius(8f),
+            PropertyFactory.circleStrokeColor(SELECTION_STROKE_COLOR),
+            PropertyFactory.circleStrokeWidth(3f),
+        ),
+    )
+}
+
 private fun MapCameraState.toCameraPosition(): CameraPosition = CameraPosition.Builder()
     .target(LatLng(target.latitude, target.longitude))
     .zoom(zoom)
@@ -276,11 +373,32 @@ private fun CameraPosition.toMapCameraStateOrNull(): MapCameraState? {
     )
 }
 
+private val EMPTY_FEATURES: FeatureCollection = FeatureCollection.fromFeatures(emptyList())
+
 private fun GeoPoint?.toFeatureCollection(): FeatureCollection =
     if (this == null) {
-        FeatureCollection.fromFeatures(emptyList())
+        EMPTY_FEATURES
     } else {
         FeatureCollection.fromFeatures(
             listOf(Feature.fromGeometry(Point.fromLngLat(longitude, latitude))),
         )
     }
+
+private fun UserLocation?.toPointFeatureCollection(): FeatureCollection =
+    if (this == null) {
+        EMPTY_FEATURES
+    } else {
+        FeatureCollection.fromFeatures(
+            listOf(Feature.fromGeometry(Point.fromLngLat(point.longitude, point.latitude))),
+        )
+    }
+
+private fun UserLocation?.toAccuracyFeatureCollection(): FeatureCollection {
+    if (this == null) return EMPTY_FEATURES
+    val ring = MapGeometry.accuracyRing(point, accuracyMeters).map {
+        Point.fromLngLat(it.longitude, it.latitude)
+    }
+    return FeatureCollection.fromFeatures(
+        listOf(Feature.fromGeometry(Polygon.fromLngLats(listOf(ring)))),
+    )
+}
