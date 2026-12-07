@@ -22,7 +22,7 @@ data class HeadingUiState(
 
     /** A heading can be drawn only when the sensor exists *and* has produced a reading. */
     val hasHeading: Boolean
-        get() = availability == HeadingAvailability.AVAILABLE && heading != null
+        get() = (availability == HeadingAvailability.AVAILABLE) && (heading != null)
 
     /** Medium or better; low/unreliable readings still display but are labelled. */
     val isReliable: Boolean

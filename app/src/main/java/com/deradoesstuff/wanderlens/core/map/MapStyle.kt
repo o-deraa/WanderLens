@@ -14,6 +14,8 @@ enum class MapStyle(
     val label: String,
     /** Provider-mandated attribution, shown whenever this layer is the active one. */
     val attribution: String,
+    /** Official copyright & attribution link required by provider terms. */
+    val copyrightUrl: String,
     /** Message shown while this layer's style is being fetched. */
     val loadingMessage: String,
     val requiresApiKey: Boolean,
@@ -23,6 +25,7 @@ enum class MapStyle(
     DEFAULT(
         label = "Default",
         attribution = "Map data: OpenFreeMap © OpenMapTiles · © OpenStreetMap contributors",
+        copyrightUrl = "https://openfreemap.org/",
         loadingMessage = "Fetching the OpenFreeMap Liberty style.",
         requiresApiKey = false,
     ),
@@ -34,6 +37,7 @@ enum class MapStyle(
     SATELLITE(
         label = "Satellite",
         attribution = "Imagery: © MapTiler © Maxar · © OpenStreetMap contributors",
+        copyrightUrl = "https://www.maptiler.com/copyright/",
         loadingMessage = "Fetching MapTiler satellite imagery.",
         requiresApiKey = true,
     ),
@@ -86,6 +90,9 @@ data class MapLayerState(
 
     /** Attribution of the *active* layer, so the panel never shows the wrong provider. */
     val attribution: String get() = selected.attribution
+
+    /** Copyright details URL for the *active* layer. */
+    val copyrightUrl: String get() = selected.copyrightUrl
 
     val loadingMessage: String get() = selected.loadingMessage
 

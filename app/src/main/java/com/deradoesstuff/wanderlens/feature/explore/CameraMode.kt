@@ -57,5 +57,5 @@ object CameraHeadingPolicy {
         headingDegrees: Float,
         minDeltaDegrees: Float,
     ): Boolean = shouldRotate(mode) &&
-        abs(HeadingMath.shortestDeltaDegrees(currentBearing.toFloat(), headingDegrees)) >= minDeltaDegrees
+        (abs(HeadingMath.shortestDeltaDegrees(currentBearing.toFloat(), headingDegrees)) >= minDeltaDegrees)
 }

@@ -330,11 +330,10 @@ class ExploreViewModel(
 
         val current = _heading.value
         val previous = current.heading
-        val changed = previous == null ||
-            abs(HeadingMath.shortestDeltaDegrees(previous.degreesFromNorth, smoothed)) >=
-            HEADING_UPDATE_THRESHOLD_DEGREES ||
-            current.accuracy != raw.accuracy ||
-            current.isTrueNorth != isTrueNorth
+        val changed = (previous == null) ||
+            (abs(HeadingMath.shortestDeltaDegrees(previous.degreesFromNorth, smoothed)) >= HEADING_UPDATE_THRESHOLD_DEGREES) ||
+            (current.accuracy != raw.accuracy) ||
+            (current.isTrueNorth != isTrueNorth)
 
         if (!changed) return
 

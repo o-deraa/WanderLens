@@ -85,7 +85,7 @@ data class FollowState(
         return FollowOutcome(
             state = copy(
                 mode = CameraMode.FOLLOW_HEADING,
-                hasAutoCentered = hasAutoCentered || usable != null,
+                hasAutoCentered = hasAutoCentered || (usable != null),
             ),
             recenterOn = usable?.point,
         )

@@ -326,6 +326,7 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
 
                 AttributionChip(
                     text = mapLayer.attribution,
+                    onClick = { context.openWebPage(mapLayer.copyrightUrl) },
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(start = 12.dp, bottom = bottomInset + 12.dp),
@@ -558,7 +559,7 @@ private fun MapLayerControl(
     onSelectStyle: (MapStyle) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(value = false) }
     Box(modifier) {
         MapControlButton(
             label = "Map layer: ${layer.selected.label}",
@@ -649,12 +650,19 @@ private fun LocateMeButton(
 
 /**
  * Attribution sits on the map, above the sheet, independent of the sheet's content so it can never
- * be pushed out of view or covered by a panel.
+ * be pushed out of view or covered by a panel. Tapping opens provider copyright/attribution terms.
  */
 @Composable
-private fun AttributionChip(text: String, modifier: Modifier = Modifier) {
+private fun AttributionChip(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Surface(
-        modifier = modifier.widthIn(max = 240.dp),
+        modifier = modifier
+            .widthIn(max = 240.dp)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Map copyright and attribution details: $text" },
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
         tonalElevation = 1.dp,
@@ -912,7 +920,7 @@ private fun MapStatusOverlay(
             if (showProgress) CircularProgressIndicator()
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(body, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
-            if (actionLabel != null && onAction != null) {
+            if ((actionLabel != null) && (onAction != null)) {
                 Button(onClick = onAction) { Text(actionLabel) }
             }
             if (secondaryActionLabel != null && onSecondaryAction != null) {
@@ -1010,6 +1018,13 @@ private fun Context.openAppSettings() {
 
 private fun Context.openLocationSettings() {
     val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { startActivity(intent) }
+}
+
+private fun Context.openWebPage(url: String) {
+    if (url.isBlank()) return
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { startActivity(intent) }
 }
