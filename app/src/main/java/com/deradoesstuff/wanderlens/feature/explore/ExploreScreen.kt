@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -68,7 +69,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.onSizeChanged
@@ -93,7 +96,10 @@ import com.deradoesstuff.wanderlens.core.map.MapStyle
 import com.deradoesstuff.wanderlens.core.map.WanderLensMap
 import com.deradoesstuff.wanderlens.core.permissions.LocationPermissionState
 import com.deradoesstuff.wanderlens.data.location.FusedLocationProviderImpl
+import com.deradoesstuff.wanderlens.data.sensor.GeomagneticDeclinationProvider
+import com.deradoesstuff.wanderlens.data.sensor.RotationVectorHeadingProvider
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /** Collapsed height of the information sheet, i.e. how much map it may cover at rest. */
@@ -122,10 +128,16 @@ private val CompactHeightThreshold = 480.dp
 fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> Unit) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
+    val headingProvider = remember(context) {
+        RotationVectorHeadingProvider(context.applicationContext)
+    }
+    val declinationProvider = remember { GeomagneticDeclinationProvider() }
     val factory = remember(context) {
         ExploreViewModel.factory(
             locationProvider = FusedLocationProviderImpl(context.applicationContext),
             satelliteApiKey = BuildConfig.MAPTILER_API_KEY,
+            headingProvider = headingProvider,
+            declinationProvider = declinationProvider,
         )
     }
     val vm: ExploreViewModel = viewModel(factory = factory)
@@ -139,6 +151,7 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
     val follow by vm.follow.collectAsStateWithLifecycle()
     val mapLayer by vm.mapLayer.collectAsStateWithLifecycle()
     val styleUrl by vm.styleUrl.collectAsStateWithLifecycle()
+    val heading by vm.heading.collectAsStateWithLifecycle()
 
     var permission by remember { mutableStateOf<LocationPermissionState>(LocationPermissionState.Unknown) }
 
@@ -224,6 +237,7 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
                     },
                     selectedPoint = selectedPoint,
                     locationSummary = location.summaryText(),
+                    headingSummary = heading.summaryText(),
                     onClearSelection = vm::clearSelectedPoint,
                     onPlanner = onPlanner,
                     onGuide = onGuide,
@@ -241,6 +255,7 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
                     selectedPoint = selectedPoint,
                     userLocation = location.activeFix,
                     styleUrl = styleUrl,
+                    heading = heading.heading,
                     onCameraIdle = vm::onMapCameraIdle,
                     onMapTap = vm::onMapTap,
                     onUserMapInteraction = vm::onMapUserInteraction,
@@ -286,10 +301,14 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
                     ) {
                         MapControls(
                             layer = mapLayer,
+                            heading = heading,
+                            followMode = follow.mode,
+                            mapBearing = camera.bearing,
                             onSelectStyle = vm::selectMapStyle,
                             onZoomIn = { vm.zoomBy(1.0) },
                             onZoomOut = { vm.zoomBy(-1.0) },
                             onResetNorth = vm::resetNorth,
+                            onToggleHeadingFollow = vm::toggleHeadingFollow,
                             showZoom = !compact,
                         )
                     }
@@ -415,17 +434,37 @@ private fun ProfileButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
 @Composable
 private fun MapControls(
     layer: MapLayerState,
+    heading: HeadingUiState,
+    followMode: CameraMode,
+    mapBearing: Double,
     onSelectStyle: (MapStyle) -> Unit,
     onZoomIn: () -> Unit,
     onZoomOut: () -> Unit,
     onResetNorth: () -> Unit,
+    onToggleHeadingFollow: () -> Unit,
     showZoom: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         MapLayerControl(layer = layer, onSelectStyle = onSelectStyle)
-        MapControlButton(label = "Reset bearing to north", onClick = onResetNorth) {
-            Text("N", style = MaterialTheme.typography.labelLarge)
+        CompassControl(
+            bearing = mapBearing,
+            headingFollowActive = followMode == CameraMode.FOLLOW_HEADING,
+            onResetNorth = onResetNorth,
+        )
+        if (heading.hasHeading) {
+            val followingHeading = followMode == CameraMode.FOLLOW_HEADING
+            MapControlButton(
+                label = if (followingHeading) "Stop following heading" else "Follow heading",
+                onClick = onToggleHeadingFollow,
+                active = followingHeading,
+            ) {
+                Icon(
+                    imageVector = HeadingFollowIcon,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
         }
         if (showZoom) {
             Surface(
@@ -439,6 +478,58 @@ private fun MapControls(
                     HorizontalDivider(Modifier.width(28.dp), color = MaterialTheme.colorScheme.outlineVariant)
                     ZoomButton(label = "Zoom out", symbol = "−", onClick = onZoomOut)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Compass showing the map's orientation: the needle rotates by `-bearing`, so its north tip
+ * always points at map-north on screen. Tapping resets north; in heading-follow that also stops
+ * the automatic rotation, which is why the active state is visible.
+ */
+@Composable
+private fun CompassControl(
+    bearing: Double,
+    headingFollowActive: Boolean,
+    onResetNorth: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val roundedBearing = bearing.roundToInt() % 360
+    val northColor = MaterialTheme.colorScheme.primary
+    val southColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val label = if (headingFollowActive) {
+        "Compass, map facing $roundedBearing degrees, heading follow on. " +
+            "Tap to reset north and stop heading follow."
+    } else {
+        "Compass, map facing $roundedBearing degrees. Tap to reset north."
+    }
+    MapControlButton(
+        label = label,
+        onClick = onResetNorth,
+        active = headingFollowActive,
+        modifier = modifier,
+    ) {
+        Canvas(Modifier.size(26.dp)) {
+            rotate(degrees = -bearing.toFloat()) {
+                val centerX = size.width / 2f
+                val middleY = size.height / 2f
+                val halfWidth = size.width * 0.16f
+
+                val northNeedle = Path().apply {
+                    moveTo(centerX, size.height * 0.06f)
+                    lineTo(centerX + halfWidth, middleY)
+                    lineTo(centerX - halfWidth, middleY)
+                    close()
+                }
+                val southNeedle = Path().apply {
+                    moveTo(centerX, size.height * 0.94f)
+                    lineTo(centerX + halfWidth, middleY)
+                    lineTo(centerX - halfWidth, middleY)
+                    close()
+                }
+                drawPath(southNeedle, color = southColor.copy(alpha = 0.55f))
+                drawPath(northNeedle, color = northColor)
             }
         }
     }
@@ -592,6 +683,7 @@ private fun ExploreSheet(
     onToggle: () -> Unit,
     selectedPoint: GeoPoint?,
     locationSummary: String,
+    headingSummary: String,
     onClearSelection: () -> Unit,
     onPlanner: () -> Unit,
     onGuide: () -> Unit,
@@ -660,6 +752,7 @@ private fun ExploreSheet(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SheetContent(
                     selectedPoint = selectedPoint,
+                    headingSummary = headingSummary,
                     onClearSelection = onClearSelection,
                     onPlanner = onPlanner,
                     onGuide = onGuide,
@@ -673,6 +766,7 @@ private fun ExploreSheet(
 @Composable
 private fun SheetContent(
     selectedPoint: GeoPoint?,
+    headingSummary: String,
     onClearSelection: () -> Unit,
     onPlanner: () -> Unit,
     onGuide: () -> Unit,
@@ -713,6 +807,11 @@ private fun SheetContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        Text(
+            text = headingSummary,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         TextButton(onClick = onResetRegion, modifier = Modifier.fillMaxWidth()) {
             Text("Back to Surabaya")
         }
@@ -854,6 +953,25 @@ private val LayersIcon: ImageVector by lazy {
             lineTo(22f, 17.4f)
             lineTo(12f, 22.8f)
             lineTo(2f, 17.4f)
+            close()
+        }
+    }.build()
+}
+
+/** Navigation arrow for the heading-follow toggle. Drawn locally, like [LayersIcon]. */
+private val HeadingFollowIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "WanderLensHeadingFollow",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12f, 2f)
+            lineTo(20f, 22f)
+            lineTo(12f, 17.5f)
+            lineTo(4f, 22f)
             close()
         }
     }.build()

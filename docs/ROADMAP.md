@@ -45,8 +45,11 @@ and [P2.2-P2.3_LOCATION_REPORT.md](P2.2-P2.3_LOCATION_REPORT.md).
       bottom sheet with measured height, attribution chip pinned to the map.
       Verified on device (1080×2400 @ 440 dpi); small-screen, landscape and
       large-font passes still manual.
-- [ ] **P2.4 Device sensors** — rotation-vector compass with
-      accelerometer/magnetometer fallback.
+- [x] **P2.4 Device sensors** — rotation-vector compass with
+      accelerometer/magnetometer fallback, unit-circle smoothing, display
+      rotation remapping, true/magnetic north declination, directional heading
+      cone on user dot, custom compass control and 3 camera modes (Free Explore,
+      Follow Location, Follow Heading). 125 unit tests pass, verified on physical device.
 - [ ] **P2.5 Explore integration** — final map-first layout, compass and status
       banner placement.
 - [ ] **P2.6 Testing & documentation** — full runtime matrix on emulator and
@@ -54,3 +57,4 @@ and [P2.2-P2.3_LOCATION_REPORT.md](P2.2-P2.3_LOCATION_REPORT.md).
 
 P2 technical plan: [P2_IMPLEMENTATION_PLAN.md](P2_IMPLEMENTATION_PLAN.md).
 P2.3.1 layer switcher: [P2.3.1_MAP_LAYER_SWITCHER.md](P2.3.1_MAP_LAYER_SWITCHER.md).
+P2.4 device sensors report: [P2.4_DEVICE_SENSORS_REPORT.md](P2.4_DEVICE_SENSORS_REPORT.md).

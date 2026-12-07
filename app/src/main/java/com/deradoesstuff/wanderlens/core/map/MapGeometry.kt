@@ -1,7 +1,10 @@
 package com.deradoesstuff.wanderlens.core.map
 
+import com.deradoesstuff.wanderlens.core.sensor.HeadingMath
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import kotlin.math.PI
+import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -52,4 +55,71 @@ object MapGeometry {
         }
         return ring + ring.first()
     }
+
+    /**
+     * Builds a closed wedge (a "heading cone") starting at [center] and pointing at
+     * [headingDegrees], clockwise from north.
+     *
+     * The returned list is a GeoJSON linear ring: it starts and ends at the user's position, so
+     * the cone is attached to the blue dot rather than floating near it. The cone is drawn only
+     * from `Heading` values; a GPS movement bearing must never be passed here.
+     */
+    fun headingCone(
+        center: GeoPoint,
+        headingDegrees: Float,
+        radiusMeters: Double = DEFAULT_HEADING_CONE_RADIUS_METERS,
+        halfAngleDegrees: Double = DEFAULT_HEADING_CONE_HALF_ANGLE_DEGREES,
+        steps: Int = DEFAULT_HEADING_CONE_STEPS,
+    ): List<GeoPoint> {
+        require(radiusMeters > 0.0) { "Cone radius must be positive: $radiusMeters" }
+        require(halfAngleDegrees > 0.0 && halfAngleDegrees < 180.0) {
+            "Half angle must be in (0, 180): $halfAngleDegrees"
+        }
+        require(steps >= 1) { "A cone needs at least one arc step: $steps" }
+
+        val heading = HeadingMath.normalizeDegrees(headingDegrees).toDouble()
+        val ring = ArrayList<GeoPoint>(steps + 2)
+        ring.add(center)
+        for (index in 0..steps) {
+            val bearing = heading - halfAngleDegrees + (2.0 * halfAngleDegrees * index / steps)
+            ring.add(destinationPoint(center, radiusMeters, bearing))
+        }
+        ring.add(center)
+        return ring
+    }
+
+    /** Great-circle destination from [origin] travelling [distanceMeters] along [bearingDegrees]. */
+    fun destinationPoint(
+        origin: GeoPoint,
+        distanceMeters: Double,
+        bearingDegrees: Double,
+    ): GeoPoint {
+        val angularDistance = distanceMeters / EARTH_RADIUS_METERS
+        val bearing = Math.toRadians(bearingDegrees)
+        val latitude1 = Math.toRadians(origin.latitude)
+        val longitude1 = Math.toRadians(origin.longitude)
+
+        val latitude2 = asin(
+            sin(latitude1) * cos(angularDistance) +
+                cos(latitude1) * sin(angularDistance) * cos(bearing),
+        )
+        val longitude2 = longitude1 + atan2(
+            sin(bearing) * sin(angularDistance) * cos(latitude1),
+            cos(angularDistance) - sin(latitude1) * sin(latitude2),
+        )
+        return GeoPoint.clamped(
+            latitude = Math.toDegrees(latitude2),
+            longitude = Math.toDegrees(longitude2),
+        )
+    }
+
+    /** Visible by default: long enough to read at street zoom, short enough not to imply a route. */
+    const val DEFAULT_HEADING_CONE_RADIUS_METERS: Double = 30.0
+
+    /** A 44° wedge is wide enough to see and narrow enough to read as "pointing", not "area". */
+    const val DEFAULT_HEADING_CONE_HALF_ANGLE_DEGREES: Double = 22.0
+
+    const val DEFAULT_HEADING_CONE_STEPS: Int = 8
+
+    private const val EARTH_RADIUS_METERS: Double = 6_371_000.0
 }

@@ -114,12 +114,18 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
   request id discards stale callbacks. A missing MapTiler key disables Satellite
   without affecting the Default map.
 - **Map-first Explore layout** — compact floating search bar with a Profile
-  action, an upper-right cluster holding the Layers icon and Reset North (with a
-  compact zoom pill, dropped on short screens), Locate Me above the sheet, an
-  attribution chip pinned to the map, and a collapsible Material 3 bottom sheet
-  that selects between selected-coordinate details and general actions. The
-  sheet reports its measured height, so the floating bottom controls move with
-  it and nothing overlaps in either state.
+  action, an upper-right cluster holding the Layers icon, compass control and
+  Follow Heading toggle (with a compact zoom pill, dropped on short screens),
+  Locate Me above the sheet, an attribution chip pinned to the map, and a
+  collapsible Material 3 bottom sheet that selects between selected-coordinate
+  details and general actions. The sheet reports its measured height, so the
+  floating bottom controls move with it and nothing overlaps in either state.
+- **Device sensors & compass (P2.4)** — rotation-vector sensor integration with
+  accelerometer + magnetometer fallback, display rotation remapping, unit-circle
+  low-pass angle smoothing, World Magnetic Model declination for true north, a
+  directional blue heading cone attached to the user location dot, a custom Compose
+  compass showing map orientation, and 3 camera modes (`FREE_EXPLORE`,
+  `FOLLOW_LOCATION`, `FOLLOW_HEADING`) with gesture-driven opt-out.
 
 ### Partially implemented
 - **Explore** — the layout is finalised, but the search bar is still not wired to
@@ -147,6 +153,7 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 | Device smoke test (P2.3.1 layer switcher, Default layer) | PASS — map renders, layer icon control, attribution, `logcat` clean |
 | Device smoke test (P2.3.1 Satellite layer) | PASS — MapTiler imagery renders with the key from `local.properties`; attribution switches to the MapTiler/Maxar line |
 | Device smoke test (Explore map-first layout) | PASS — no overlap between search bar, banner, layer/north/zoom cluster, Locate Me, attribution and the sheet peek (1080×2400 @ 440 dpi) |
+| Device smoke test (P2.4 Device sensors & compass) | PASS — Rotation Vector registered (`0x0100000b`), blue heading cone rotates with physical device, Follow Heading rotates camera bearing, gesture opt-out works, bottom sheet shows live degrees and true/magnetic north |
 | Small-screen / landscape / font-scale matrix | **NOT RUN** — device blocks `wm size`, `wm density` and input injection |
 | Airplane-mode / map load failure + retry | **NOT VERIFIED** |
 

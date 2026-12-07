@@ -67,4 +67,47 @@ class MapGeometryTest {
         assertEquals(MapGeometry.DEFAULT_SEGMENTS + 1, ring.size)
         assertTrue(ring.all { it.latitude in GeoPoint.MIN_LATITUDE..GeoPoint.MAX_LATITUDE })
     }
+
+    @Test
+    fun headingConeIsClosedAndAttachedToTheUser() {
+        val cone = MapGeometry.headingCone(center, headingDegrees = 0f, steps = 4)
+
+        // Center + five arc points (steps + 1) + repeated center.
+        assertEquals(7, cone.size)
+        assertEquals(center, cone.first())
+        assertEquals(center, cone.last())
+    }
+
+    @Test
+    fun zeroHeadingPointsNorth() {
+        val cone = MapGeometry.headingCone(GeoPoint(0.0, 0.0), headingDegrees = 0f, steps = 4)
+
+        val tip = cone[cone.size / 2]
+        assertTrue(tip.latitude > 0.0)
+        assertEquals(0.0, tip.longitude, 1e-6)
+    }
+
+    @Test
+    fun ninetyDegreesPointsEast() {
+        val cone = MapGeometry.headingCone(GeoPoint(0.0, 0.0), headingDegrees = 90f, steps = 4)
+
+        val tip = cone[cone.size / 2]
+        assertTrue(tip.longitude > 0.0)
+        assertEquals(0.0, tip.latitude, 1e-6)
+    }
+
+    @Test
+    fun headingConeRejectsAnInvalidHalfAngle() {
+        assertThrows(IllegalArgumentException::class.java) {
+            MapGeometry.headingCone(center, headingDegrees = 0f, halfAngleDegrees = 180.0)
+        }
+    }
+
+    @Test
+    fun destinationPointMovesNorthByTheRequestedDistance() {
+        val destination = MapGeometry.destinationPoint(GeoPoint(0.0, 0.0), 111.32, 0.0)
+
+        assertTrue(abs(destination.latitude - 0.001) < 1e-5)
+        assertEquals(0.0, destination.longitude, 1e-6)
+    }
 }

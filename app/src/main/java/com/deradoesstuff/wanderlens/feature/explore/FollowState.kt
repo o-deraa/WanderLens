@@ -10,53 +10,100 @@ import com.deradoesstuff.wanderlens.domain.model.UserLocation
  * Three independent facts are tracked here, and mixing them up is what makes follow mode
  * "fight" the user:
  *
- * - [isFollowing] — new fixes should move the camera.
+ * - [mode] — the user's intent: free exploration, location following, or heading following.
  * - [hasAutoCentered] — the automatic one-off centring already happened; it must never repeat.
  * - [userHasExplored] — the user has deliberately moved the map, so automatic centring is off
  *   for the rest of the session unless they explicitly ask for it again.
  *
- * Pure data + pure functions, so every transition is unit-tested without a `MapView`.
+ * Pure data + pure functions, so every transition is unit-tested without a `MapView` or a
+ * sensor.
  */
 data class FollowState(
-    val isFollowing: Boolean = false,
+    val mode: CameraMode = CameraMode.FREE_EXPLORE,
     val hasAutoCentered: Boolean = false,
     val userHasExplored: Boolean = false,
 ) {
+
+    /** Retained for callers that only care whether the camera is tracking the user at all. */
+    val isFollowing: Boolean get() = mode.isFollowing
+
+    val isFollowingHeading: Boolean get() = mode == CameraMode.FOLLOW_HEADING
 
     /**
      * Applies a location fix.
      *
      * - Unsuitable fixes (stale or too imprecise) never move the camera.
-     * - While following, every suitable fix recentres.
+     * - While following (either mode), every suitable fix recentres.
      * - Otherwise the camera centres **once**, and only if the user has not taken over.
      */
     fun onLocationFix(location: UserLocation, nowMillis: Long): FollowOutcome {
         if (!LocationPolicy.isSuitableForCentering(location, nowMillis)) return FollowOutcome(this)
-        return when {
-            isFollowing -> FollowOutcome(this, location.point)
-            !hasAutoCentered && !userHasExplored ->
-                FollowOutcome(copy(isFollowing = true, hasAutoCentered = true), location.point)
+        return when (mode) {
+            CameraMode.FREE_EXPLORE ->
+                if (!hasAutoCentered && !userHasExplored) {
+                    FollowOutcome(
+                        state = copy(mode = CameraMode.FOLLOW_LOCATION, hasAutoCentered = true),
+                        recenterOn = location.point,
+                    )
+                } else {
+                    FollowOutcome(this)
+                }
 
-            else -> FollowOutcome(this)
+            CameraMode.FOLLOW_LOCATION,
+            CameraMode.FOLLOW_HEADING,
+            -> FollowOutcome(this, location.point)
         }
     }
 
-    /** A gesture on the map: follow mode stops immediately and never resumes on its own. */
-    fun onUserMapInteraction(): FollowState = copy(isFollowing = false, userHasExplored = true)
+    /** A gesture on the map: following stops immediately and never resumes on its own. */
+    fun onUserMapInteraction(): FollowState =
+        copy(mode = CameraMode.FREE_EXPLORE, userHasExplored = true)
 
     /**
-     * The "Locate Me" control: follow mode is re-enabled explicitly and the camera moves to the
-     * current fix. Returns no recentre target when there is no usable fix, which is also how the
-     * UI decides to disable the control.
+     * The "Locate Me" control: location following is re-enabled explicitly and the camera moves
+     * to the current fix. Returns no recentre target when there is no usable fix, which is also
+     * how the UI decides to disable the control.
      */
     fun onLocateMe(location: UserLocation?, nowMillis: Long): FollowOutcome {
         val usable = location?.takeIf { !LocationPolicy.isStale(it, nowMillis) }
             ?: return FollowOutcome(this)
-        return FollowOutcome(copy(isFollowing = true, hasAutoCentered = true), usable.point)
+        return FollowOutcome(
+            state = copy(mode = CameraMode.FOLLOW_LOCATION, hasAutoCentered = true),
+            recenterOn = usable.point,
+        )
     }
 
-    /** Returning to the Surabaya fallback viewport is a deliberate exploration: follow mode ends. */
-    fun onCameraResetToFallback(): FollowState = copy(isFollowing = false, userHasExplored = true)
+    /**
+     * Explicit heading-follow request.
+     *
+     * Entering the mode must never be a silent no-op: the compass can rotate the map as soon as
+     * there is a heading, whether or not a position is available. When there *is* a usable fix the
+     * camera also recentres on it; when there is not, the camera keeps its target and only rotates.
+     */
+    fun onHeadingFollowEnabled(location: UserLocation?, nowMillis: Long): FollowOutcome {
+        val usable = location?.takeIf { !LocationPolicy.isStale(it, nowMillis) }
+        return FollowOutcome(
+            state = copy(
+                mode = CameraMode.FOLLOW_HEADING,
+                hasAutoCentered = hasAutoCentered || usable != null,
+            ),
+            recenterOn = usable?.point,
+        )
+    }
+
+    /**
+     * Leaving heading-follow returns to location following, not free exploration: the user asked
+     * to stop rotating the map, not to stop tracking their position.
+     */
+    fun onHeadingFollowDisabled(): FollowState =
+        if (mode == CameraMode.FOLLOW_HEADING) copy(mode = CameraMode.FOLLOW_LOCATION) else this
+
+    /** Sensor loss must degrade to location following instead of leaving a frozen bearing. */
+    fun onHeadingUnavailable(): FollowState = onHeadingFollowDisabled()
+
+    /** Returning to the Surabaya fallback viewport is a deliberate exploration: following ends. */
+    fun onCameraResetToFallback(): FollowState =
+        copy(mode = CameraMode.FREE_EXPLORE, userHasExplored = true)
 }
 
 /**

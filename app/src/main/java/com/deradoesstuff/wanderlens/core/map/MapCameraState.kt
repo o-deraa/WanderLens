@@ -23,6 +23,13 @@ data class MapCameraState(
     fun facingNorth(): MapCameraState = copy(bearing = 0.0, tilt = 0.0)
 
     /**
+     * Changes only the bearing, normalised to `[0, 360)`. Used by heading-follow, which must
+     * rotate the map without touching the target, zoom or tilt.
+     */
+    fun withBearing(bearingDegrees: Double): MapCameraState =
+        copy(bearing = normalizeBearing(bearingDegrees))
+
+    /**
      * Moves the camera target to [point], optionally changing zoom (clamped).
      * Used by follow mode and "Locate Me"; bearing and tilt are preserved so the map does not
      * unexpectedly snap north while tracking.

@@ -20,7 +20,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.deradoesstuff.wanderlens.core.common.UiState
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
+import com.deradoesstuff.wanderlens.domain.model.Heading
 import com.deradoesstuff.wanderlens.domain.model.UserLocation
+import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import org.maplibre.android.MapLibre
@@ -51,6 +53,8 @@ private const val USER_SOURCE_ID = "wanderlens-user-location"
 private const val USER_LAYER_ID = "wanderlens-user-location-dot"
 private const val ACCURACY_SOURCE_ID = "wanderlens-user-accuracy"
 private const val ACCURACY_LAYER_ID = "wanderlens-user-accuracy-area"
+private const val HEADING_SOURCE_ID = "wanderlens-user-heading"
+private const val HEADING_LAYER_ID = "wanderlens-user-heading-cone"
 
 private const val SELECTION_COLOR = "#23634F"
 private const val SELECTION_STROKE_COLOR = "#FFFFFFFF"
@@ -59,6 +63,8 @@ private const val SELECTION_STROKE_COLOR = "#FFFFFFFF"
 private const val USER_COLOR = "#1E88E5"
 
 private const val CAMERA_ANIMATION_MS = 500
+private const val CAMERA_BEARING_ANIMATION_MS = 150
+private const val CAMERA_MATCH_TOLERANCE = 1e-3
 private const val STYLE_LOAD_TIMEOUT_MS = 20_000L
 
 /**
@@ -80,6 +86,8 @@ fun WanderLensMap(
     userLocation: UserLocation?,
     /** Fully resolved style URL, e.g. Liberty or MapTiler satellite with the key appended. */
     styleUrl: String,
+    /** Device orientation; drawn as a cone attached to the user dot, never the GPS bearing. */
+    heading: Heading?,
     onCameraIdle: (MapCameraState) -> Unit,
     onMapTap: (GeoPoint) -> Unit,
     onUserMapInteraction: () -> Unit,
@@ -222,11 +230,17 @@ fun WanderLensMap(
         val map = mapLibreMap ?: return@LaunchedEffect
         if (bridge.isDetached) return@LaunchedEffect
         val applied = bridge.lastAppliedCamera
-        if (applied != null && camera.matches(applied)) return@LaunchedEffect
+        if ((applied != null) && camera.matches(applied)) return@LaunchedEffect
+        // A heading-follow update changes only the bearing. Animating those at the full camera
+        // duration would queue overlapping animations, so bearing-only moves use a short one.
+        val bearingOnly = applied != null &&
+            applied.target == camera.target &&
+            abs(applied.zoom - camera.zoom) < CAMERA_MATCH_TOLERANCE &&
+            abs(applied.tilt - camera.tilt) < CAMERA_MATCH_TOLERANCE
         bridge.lastAppliedCamera = camera
         map.animateCamera(
             CameraUpdateFactory.newCameraPosition(camera.toCameraPosition()),
-            CAMERA_ANIMATION_MS,
+            if (bearingOnly) CAMERA_BEARING_ANIMATION_MS else CAMERA_ANIMATION_MS,
         )
     }
 
@@ -269,6 +283,13 @@ fun WanderLensMap(
         val accuracySource = loadedStyle.getSourceAs<GeoJsonSource>(ACCURACY_SOURCE_ID) ?: return@LaunchedEffect
         userSource.setGeoJson(userLocation.toPointFeatureCollection())
         accuracySource.setGeoJson(userLocation.toAccuracyFeatureCollection())
+    }
+
+    // Device heading cone. Uses [heading] only; the GPS movement bearing is never drawn.
+    LaunchedEffect(heading, userLocation, style) {
+        val loadedStyle = style ?: return@LaunchedEffect
+        val headingSource = loadedStyle.getSourceAs<GeoJsonSource>(HEADING_SOURCE_ID) ?: return@LaunchedEffect
+        headingSource.setGeoJson(heading.toHeadingFeatureCollection(userLocation))
     }
 
     AndroidView(factory = { mapView }, modifier = modifier)
@@ -328,14 +349,21 @@ private class MapMemoryCallbacks(private val mapView: MapView) : ComponentCallba
  */
 private fun addOverlayLayers(loadedStyle: Style) {
     loadedStyle.addSource(GeoJsonSource(ACCURACY_SOURCE_ID))
+    loadedStyle.addSource(GeoJsonSource(HEADING_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(USER_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(SELECTION_SOURCE_ID))
-    // Bottom to top: accuracy area, user dot, selection pin.
+    // Bottom to top: accuracy area, heading cone, user dot, selection pin.
     loadedStyle.addLayer(
         FillLayer(ACCURACY_LAYER_ID, ACCURACY_SOURCE_ID).withProperties(
             PropertyFactory.fillColor(USER_COLOR),
             PropertyFactory.fillOpacity(0.16f),
             PropertyFactory.fillOutlineColor(USER_COLOR),
+        ),
+    )
+    loadedStyle.addLayer(
+        FillLayer(HEADING_LAYER_ID, HEADING_SOURCE_ID).withProperties(
+            PropertyFactory.fillColor(USER_COLOR),
+            PropertyFactory.fillOpacity(0.22f),
         ),
     )
     loadedStyle.addLayer(
@@ -396,6 +424,20 @@ private fun UserLocation?.toPointFeatureCollection(): FeatureCollection =
 private fun UserLocation?.toAccuracyFeatureCollection(): FeatureCollection {
     if (this == null) return EMPTY_FEATURES
     val ring = MapGeometry.accuracyRing(point, accuracyMeters).map {
+        Point.fromLngLat(it.longitude, it.latitude)
+    }
+    return FeatureCollection.fromFeatures(
+        listOf(Feature.fromGeometry(Polygon.fromLngLats(listOf(ring)))),
+    )
+}
+
+/**
+ * A wedge from the user's position in the direction the device points. Returns an empty
+ * collection when either the heading or the fix is missing, so no cone is drawn without both.
+ */
+private fun Heading?.toHeadingFeatureCollection(userLocation: UserLocation?): FeatureCollection {
+    if (this == null || userLocation == null) return EMPTY_FEATURES
+    val ring = MapGeometry.headingCone(userLocation.point, degreesFromNorth).map {
         Point.fromLngLat(it.longitude, it.latitude)
     }
     return FeatureCollection.fromFeatures(

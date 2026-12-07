@@ -68,4 +68,16 @@ class MapCameraStateTest {
 
         assertFalse(MapCameraState.DEFAULT.matches(elsewhere))
     }
+
+    @Test
+    fun withBearingChangesOnlyTheBearingAndWrapsIt() {
+        val camera = MapCameraState.DEFAULT.copy(zoom = 15.0, tilt = 30.0)
+
+        val rotated = camera.withBearing(370.0)
+
+        assertEquals(10.0, rotated.bearing, 0.0)
+        assertEquals(camera.target, rotated.target)
+        assertEquals(camera.zoom, rotated.zoom, 0.0)
+        assertEquals(camera.tilt, rotated.tilt, 0.0)
+    }
 }

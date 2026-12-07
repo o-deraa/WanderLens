@@ -125,5 +125,89 @@ class FollowStateTest {
         assertFalse(initial.isFollowing)
         assertFalse(initial.hasAutoCentered)
         assertFalse(initial.userHasExplored)
+        assertEquals(CameraMode.FREE_EXPLORE, initial.mode)
+    }
+
+    @Test
+    fun headingFollowEngagesWithoutAFixButDoesNotRecentre() {
+        val state = FollowState()
+
+        val withoutFix = state.onHeadingFollowEnabled(null, now)
+        assertEquals(CameraMode.FOLLOW_HEADING, withoutFix.state.mode)
+        assertNull(withoutFix.recenterOn)
+
+        val stale = fix(ageMillis = LocationPolicy.STALE_AFTER_MILLIS + 1)
+        val withStale = state.onHeadingFollowEnabled(stale, now)
+        assertEquals(CameraMode.FOLLOW_HEADING, withStale.state.mode)
+        assertNull(withStale.recenterOn)
+    }
+
+    @Test
+    fun headingFollowEntersTheModeAndRecentres() {
+        val outcome = FollowState().onHeadingFollowEnabled(fix(point = elsewhere), now)
+
+        assertEquals(elsewhere, outcome.recenterOn)
+        assertEquals(CameraMode.FOLLOW_HEADING, outcome.state.mode)
+        assertTrue(outcome.state.isFollowingHeading)
+    }
+
+    @Test
+    fun headingFollowKeepsRecentringOnNewFixes() {
+        val headingFollowing = FollowState().onHeadingFollowEnabled(fix(), now).state
+
+        val outcome = headingFollowing.onLocationFix(fix(point = elsewhere), now)
+
+        assertEquals(elsewhere, outcome.recenterOn)
+        assertEquals(CameraMode.FOLLOW_HEADING, outcome.state.mode)
+    }
+
+    @Test
+    fun disablingHeadingFollowReturnsToLocationFollowing() {
+        val headingFollowing = FollowState().onHeadingFollowEnabled(fix(), now).state
+
+        val state = headingFollowing.onHeadingFollowDisabled()
+
+        assertEquals(CameraMode.FOLLOW_LOCATION, state.mode)
+        assertTrue(state.isFollowing)
+        assertFalse(state.isFollowingHeading)
+    }
+
+    @Test
+    fun losingTheSensorDegradesToLocationFollowing() {
+        val headingFollowing = FollowState().onHeadingFollowEnabled(fix(), now).state
+
+        val state = headingFollowing.onHeadingUnavailable()
+
+        assertEquals(CameraMode.FOLLOW_LOCATION, state.mode)
+    }
+
+    @Test
+    fun aGestureLeavesHeadingFollowImmediately() {
+        val headingFollowing = FollowState().onHeadingFollowEnabled(fix(), now).state
+
+        val state = headingFollowing.onUserMapInteraction()
+
+        assertEquals(CameraMode.FREE_EXPLORE, state.mode)
+        assertFalse(state.isFollowing)
+    }
+
+    @Test
+    fun locateMeSwitchesHeadingFollowBackToLocationFollow() {
+        val headingFollowing = FollowState().onHeadingFollowEnabled(fix(), now).state
+
+        val outcome = headingFollowing.onLocateMe(fix(point = elsewhere), now)
+
+        assertEquals(elsewhere, outcome.recenterOn)
+        assertEquals(CameraMode.FOLLOW_LOCATION, outcome.state.mode)
+    }
+
+    @Test
+    fun explicitHeadingFollowWorksAfterTheUserTookOver() {
+        val explored = FollowState().onUserMapInteraction()
+
+        val outcome = explored.onHeadingFollowEnabled(fix(), now)
+
+        assertEquals(CameraMode.FOLLOW_HEADING, outcome.state.mode)
+        assertEquals(here, outcome.recenterOn)
     }
 }
