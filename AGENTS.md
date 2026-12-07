@@ -7,4 +7,5 @@
 - Geographic facts and routes must come from actual data providers, not invented LLM output.
 - Request device permissions only when needed. Handle denial and missing sensors.
 - Do not claim builds/tests passed unless executed. Record commands and actual outcomes.
+- Mandatory Zero-Cost API Policy: All WanderLens services (geospatial, AI, backend) must support full development and demonstration at Rp0 (no paid subscriptions, no credit cards required, no trial-only tiers, no auto-overages).
 - P1 placeholders are intentional. Replace them incrementally.

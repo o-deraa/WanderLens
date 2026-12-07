@@ -126,6 +126,10 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
   directional blue heading cone attached to the user location dot, a custom Compose
   compass showing map orientation, and 3 camera modes (`FREE_EXPLORE`,
   `FOLLOW_LOCATION`, `FOLLOW_HEADING`) with gesture-driven opt-out.
+- **Geospatial & Search Foundation (P3.1–P3.2)** — Geoapify Free API integration via
+  Retrofit, OkHttp 5 MB cache, redacting logging interceptor, DataStore-backed
+  `QuotaTracker` (2,500 credits/day budget, 4 req/sec rate limit), debounced (350 ms)
+  autocomplete place search, floating results overlay, and reverse geocoding on map tap.
 
 ### Partially implemented
 - **Explore** — the layout is finalised, but the search bar is still not wired to

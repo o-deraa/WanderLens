@@ -133,11 +133,16 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
     }
     val declinationProvider = remember { GeomagneticDeclinationProvider() }
     val factory = remember(context) {
+        val placeRepo = com.deradoesstuff.wanderlens.data.api.GeoapifyClientFactory.createPlaceRepository(
+            context = context.applicationContext,
+            apiKey = BuildConfig.GEOAPIFY_API_KEY,
+        )
         ExploreViewModel.factory(
             locationProvider = FusedLocationProviderImpl(context.applicationContext),
             satelliteApiKey = BuildConfig.MAPTILER_API_KEY,
             headingProvider = headingProvider,
             declinationProvider = declinationProvider,
+            placeRepository = placeRepo,
         )
     }
     val vm: ExploreViewModel = viewModel(factory = factory)
@@ -152,6 +157,8 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
     val mapLayer by vm.mapLayer.collectAsStateWithLifecycle()
     val styleUrl by vm.styleUrl.collectAsStateWithLifecycle()
     val heading by vm.heading.collectAsStateWithLifecycle()
+    val searchState by vm.searchState.collectAsStateWithLifecycle()
+    val selectedPlace by vm.selectedPlace.collectAsStateWithLifecycle()
 
     var permission by remember { mutableStateOf<LocationPermissionState>(LocationPermissionState.Unknown) }
 
@@ -236,6 +243,7 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
                         }
                     },
                     selectedPoint = selectedPoint,
+                    selectedPlace = selectedPlace,
                     locationSummary = location.summaryText(),
                     headingSummary = heading.summaryText(),
                     onClearSelection = vm::clearSelectedPoint,
@@ -275,7 +283,10 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         SearchBar(
                             query = query,
+                            searchState = searchState,
                             onQueryChange = vm::updateQuery,
+                            onClearQuery = vm::clearQuery,
+                            onSelectPlace = vm::selectPlace,
                             modifier = Modifier.weight(1f),
                         )
                         ProfileButton(onClick = onProfile, modifier = Modifier.padding(start = 8.dp))
@@ -358,51 +369,170 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
     }
 }
 
-/** Compact search field: one line, no floating label, no supporting text. */
+/** Compact search field with autocomplete results overlay. */
 @Composable
 private fun SearchBar(
     query: String,
+    searchState: SearchUiState,
     onQueryChange: (String) -> Unit,
+    onClearQuery: () -> Unit,
+    onSelectPlace: (com.deradoesstuff.wanderlens.domain.model.Place) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 3.dp,
-        shadowElevation = 3.dp,
-    ) {
-        Row(
-            modifier = Modifier.heightIn(min = 48.dp).padding(start = 14.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    Column(modifier = modifier) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 3.dp,
+            shadowElevation = 3.dp,
         ) {
-            Icon(
-                imageVector = Icons.Default.Search,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-            Box(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                if (query.isEmpty()) {
-                    Text(
-                        text = "Search places (draft)",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+            Row(
+                modifier = Modifier.heightIn(min = 48.dp).padding(start = 14.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+                Box(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Search places...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .semantics { contentDescription = "Search places" },
                     )
                 }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .semantics { contentDescription = "Search places" },
-                )
+                if (query.isNotEmpty()) {
+                    IconButton(
+                        onClick = onClearQuery,
+                        modifier = Modifier.size(36.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Clear search",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+        }
+
+        if (searchState !is SearchUiState.Idle) {
+            Surface(
+                modifier = Modifier
+                    .padding(top = 6.dp)
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                shadowElevation = 6.dp,
+            ) {
+                when (searchState) {
+                    is SearchUiState.Loading -> {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            Text("Searching places...", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+
+                    is SearchUiState.Empty -> {
+                        Text(
+                            text = "No places found matching '$query'.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+
+                    is SearchUiState.Error -> {
+                        Text(
+                            text = searchState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+
+                    is SearchUiState.Success -> {
+                        androidx.compose.foundation.lazy.LazyColumn {
+                            items(
+                                count = searchState.places.size,
+                                key = { index -> searchState.places[index].id },
+                            ) { index ->
+                                val place = searchState.places[index]
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelectPlace(place) }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.LocationOn,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                        Text(
+                                            text = place.displayTitle,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = place.displaySubtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                    ) {
+                                        Text(
+                                            text = place.category.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                                if (index < searchState.places.size - 1) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    else -> Unit
+                }
             }
         }
     }
@@ -690,6 +820,7 @@ private fun ExploreSheet(
     expanded: Boolean,
     onToggle: () -> Unit,
     selectedPoint: GeoPoint?,
+    selectedPlace: com.deradoesstuff.wanderlens.domain.model.Place?,
     locationSummary: String,
     headingSummary: String,
     onClearSelection: () -> Unit,
@@ -736,10 +867,10 @@ private fun ExploreSheet(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (selectedPoint == null) {
-                        "Tap the map to drop a pin"
-                    } else {
-                        "Selected coordinate"
+                    text = when {
+                        selectedPlace != null -> selectedPlace.displayTitle
+                        selectedPoint != null -> "Selected coordinate"
+                        else -> "Tap map or search places"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -760,6 +891,7 @@ private fun ExploreSheet(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 SheetContent(
                     selectedPoint = selectedPoint,
+                    selectedPlace = selectedPlace,
                     headingSummary = headingSummary,
                     onClearSelection = onClearSelection,
                     onPlanner = onPlanner,
@@ -774,6 +906,7 @@ private fun ExploreSheet(
 @Composable
 private fun SheetContent(
     selectedPoint: GeoPoint?,
+    selectedPlace: com.deradoesstuff.wanderlens.domain.model.Place?,
     headingSummary: String,
     onClearSelection: () -> Unit,
     onPlanner: () -> Unit,
@@ -781,9 +914,9 @@ private fun SheetContent(
     onResetRegion: () -> Unit,
 ) {
     Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (selectedPoint == null) {
+        if (selectedPoint == null && selectedPlace == null) {
             Text(
-                text = "Tap anywhere on the map to drop a pin and read its coordinates.",
+                text = "Tap anywhere on the map or search to discover places and coordinates.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -796,13 +929,45 @@ private fun SheetContent(
                 }
             }
         } else {
+            val place = selectedPlace
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Selected coordinate", style = MaterialTheme.typography.labelMedium)
-                    Text(
-                        text = selectedPoint.toDisplayString(),
-                        style = MaterialTheme.typography.bodyLarge,
-                    )
+                    if (place != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = place.displayTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(4.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                            ) {
+                                Text(
+                                    text = place.category.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = place.formattedAddress,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        Text("Selected coordinate", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            text = selectedPoint?.toDisplayString().orEmpty(),
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                    }
                 }
                 TextButton(onClick = onClearSelection) {
                     Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -810,7 +975,7 @@ private fun SheetContent(
                 }
             }
             Text(
-                text = "Place details and directions arrive in P3.",
+                text = "POI filters and directions arrive in P3.3-P3.5.",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

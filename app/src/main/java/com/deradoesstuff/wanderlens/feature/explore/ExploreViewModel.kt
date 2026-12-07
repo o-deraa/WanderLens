@@ -19,14 +19,21 @@ import com.deradoesstuff.wanderlens.core.sensor.HeadingAvailability
 import com.deradoesstuff.wanderlens.core.sensor.HeadingMath
 import com.deradoesstuff.wanderlens.core.sensor.HeadingProvider
 import com.deradoesstuff.wanderlens.core.sensor.MagneticDeclinationProvider
+import com.deradoesstuff.wanderlens.domain.model.GeocodingResult
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.Heading
+import com.deradoesstuff.wanderlens.domain.model.Place
 import com.deradoesstuff.wanderlens.domain.model.UserLocation
+import com.deradoesstuff.wanderlens.domain.model.userFacingMessage
+import com.deradoesstuff.wanderlens.domain.repository.PlaceRepository
 import kotlin.math.abs
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -35,13 +42,10 @@ import kotlinx.coroutines.launch
  * Owns the Explore screen state.
  *
  * Deliberately free of `MapView`, `LatLng`, `Location`, `Sensor` and any other SDK type: the map
- * is a rendering detail of `WanderLensMap`, the position is a detail of [LocationProvider], and
- * the orientation is a detail of [HeadingProvider]. This ViewModel survives configuration changes
- * without holding on to a destroyed view or a callback.
- *
- * Five things are tracked separately and never substituted for one another: the map camera, the
- * selected coordinate, the real device fix, the Surabaya fallback region, and the device heading.
+ * is a rendering detail of `WanderLensMap`, the position is a detail of [LocationProvider],
+ * orientation is a detail of [HeadingProvider], and geospatial search is a detail of [PlaceRepository].
  */
+@OptIn(FlowPreview::class)
 class ExploreViewModel(
     private val locationProvider: LocationProvider,
     /** MapTiler key from the build config; `null`/blank leaves only the Default layer usable. */
@@ -50,10 +54,18 @@ class ExploreViewModel(
     private val headingProvider: HeadingProvider? = null,
     /** Magnetic declination source; without it the compass honestly reports magnetic north. */
     private val declinationProvider: MagneticDeclinationProvider? = null,
+    /** Geospatial repository for geocoding and place search; `null` leaves search in draft mode. */
+    private val placeRepository: PlaceRepository? = null,
 ) : ViewModel() {
 
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
+
+    private val _searchState = MutableStateFlow<SearchUiState>(SearchUiState.Idle)
+    val searchState: StateFlow<SearchUiState> = _searchState.asStateFlow()
+
+    private val _selectedPlace = MutableStateFlow<Place?>(null)
+    val selectedPlace: StateFlow<Place?> = _selectedPlace.asStateFlow()
 
     /** Viewport shown by the map. Starts at the fallback region, never at a "user" position. */
     private val _camera = MutableStateFlow(MapCameraState.DEFAULT)
@@ -89,28 +101,31 @@ class ExploreViewModel(
 
     private var trackingJob: Job? = null
     private var headingJob: Job? = null
+    private var searchJob: Job? = null
+    private var reverseGeocodeJob: Job? = null
     private var screenActive = false
 
     private val headingSmoother = CircularHeadingSmoother()
     private var lastHeadingCameraUpdateAt = 0L
 
+    init {
+        observeSearchQuery()
+    }
+
     // --- Screen lifecycle -------------------------------------------------------------------
 
-    /** Called when the Explore destination enters composition; tracking only runs while it is active. */
     fun onScreenStarted() {
         screenActive = true
         startTrackingIfPossible()
         startHeadingIfPossible()
     }
 
-    /** Called when the Explore destination leaves composition. No background updates. */
     fun onScreenStopped() {
         screenActive = false
         stopTracking()
         stopHeading()
     }
 
-    /** Re-checks permission and system location settings, e.g. after returning from settings. */
     fun refreshLocation() {
         startTrackingIfPossible(forceRestart = true)
     }
@@ -120,17 +135,77 @@ class ExploreViewModel(
         startTrackingIfPossible()
     }
 
-    // --- Map --------------------------------------------------------------------------------
+    // --- Search & Places --------------------------------------------------------------------
 
     fun updateQuery(value: String) {
         _query.value = value
+        if (value.isBlank()) {
+            _searchState.value = SearchUiState.Idle
+        }
     }
 
-    /** Called when the map settles; keeps gestures (pan/zoom/rotate/tilt) as the source of truth. */
+    fun clearQuery() {
+        _query.value = ""
+        _searchState.value = SearchUiState.Idle
+    }
+
+    private fun observeSearchQuery() {
+        viewModelScope.launch {
+            _query
+                .debounce(SEARCH_DEBOUNCE_MILLIS)
+                .distinctUntilChanged()
+                .collect { q ->
+                    val trimmed = q.trim()
+                    if (trimmed.length < MIN_SEARCH_LENGTH) {
+                        _searchState.value = SearchUiState.Idle
+                        return@collect
+                    }
+                    executeSearch(trimmed)
+                }
+        }
+    }
+
+    private fun executeSearch(trimmedQuery: String) {
+        val repo = placeRepository
+        if (repo == null) {
+            _searchState.value = SearchUiState.Error("Place search requires a Geoapify API key.")
+            return
+        }
+
+        searchJob?.cancel()
+        _searchState.value = SearchUiState.Loading
+
+        searchJob = viewModelScope.launch {
+            val bias = _location.value.activeFix?.point ?: _camera.value.target
+            when (val result = repo.searchPlaces(query = trimmedQuery, biasPoint = bias)) {
+                is GeocodingResult.Success -> {
+                    val places = result.data
+                    _searchState.value = if (places.isEmpty()) {
+                        SearchUiState.Empty
+                    } else {
+                        SearchUiState.Success(places)
+                    }
+                }
+
+                is GeocodingResult.Error -> {
+                    _searchState.value = SearchUiState.Error(result.error.userFacingMessage())
+                }
+            }
+        }
+    }
+
+    fun selectPlace(place: Place) {
+        _selectedPlace.value = place
+        _selectedPoint.value = place.point
+        _camera.value = _camera.value.centeredOn(place.point, FOLLOW_ZOOM)
+        _searchState.value = SearchUiState.Idle
+        _query.value = place.name
+    }
+
+    // --- Map --------------------------------------------------------------------------------
+
     fun onMapCameraIdle(camera: MapCameraState) {
         _camera.value = if (_follow.value.mode == CameraMode.FOLLOW_HEADING) {
-            // The compass owns the bearing in this mode. An idle callback from an in-flight
-            // animation must not pull it back to an older value.
             _camera.value.copy(target = camera.target, zoom = camera.zoom, tilt = camera.tilt)
         } else {
             camera
@@ -139,21 +214,30 @@ class ExploreViewModel(
 
     fun onMapTap(point: GeoPoint) {
         _selectedPoint.value = point
+        _selectedPlace.value = null
+        reverseGeocodeTap(point)
     }
 
     fun clearSelectedPoint() {
         _selectedPoint.value = null
+        _selectedPlace.value = null
+    }
+
+    private fun reverseGeocodeTap(point: GeoPoint) {
+        val repo = placeRepository ?: return
+        reverseGeocodeJob?.cancel()
+        reverseGeocodeJob = viewModelScope.launch {
+            when (val result = repo.reverseGeocode(point)) {
+                is GeocodingResult.Success -> _selectedPlace.value = result.data
+                is GeocodingResult.Error -> Unit
+            }
+        }
     }
 
     fun zoomBy(delta: Double) {
         _camera.value = _camera.value.zoomedBy(delta)
     }
 
-    /**
-     * Resets the map bearing to north. In heading-follow this also stops the automatic rotation,
-     * otherwise the next sensor sample would immediately undo the reset; the user returns to
-     * location following rather than losing position tracking.
-     */
     fun resetNorth() {
         if (_follow.value.mode == CameraMode.FOLLOW_HEADING) {
             _follow.value = _follow.value.onHeadingFollowDisabled()
@@ -161,7 +245,6 @@ class ExploreViewModel(
         _camera.value = _camera.value.facingNorth()
     }
 
-    /** Returns to the Surabaya fallback viewport. Does not claim to be the user's position. */
     fun resetToFallbackRegion() {
         _follow.value = _follow.value.onCameraResetToFallback()
         _camera.value = MapCameraState.DEFAULT
@@ -176,14 +259,6 @@ class ExploreViewModel(
         _retryToken.value += 1
     }
 
-    /**
-     * Switches the base layer.
-     *
-     * Only the style URL changes: the map host re-applies the style on the existing `MapView`, and
-     * camera, selection pin, user dot, heading cone and follow mode are preserved because they
-     * live in this ViewModel rather than in the style. Selecting a layer that needs a key that was
-     * not configured is a no-op, so the Default map always stays usable.
-     */
     fun selectMapStyle(style: MapStyle) {
         val next = _mapLayer.value.select(style)
         if (next.selected == _mapLayer.value.selected) return
@@ -193,24 +268,16 @@ class ExploreViewModel(
 
     // --- Location & follow mode -------------------------------------------------------------
 
-    /** Any deliberate gesture on the map ends follow mode until the user asks for it again. */
     fun onMapUserInteraction() {
         _follow.value = _follow.value.onUserMapInteraction()
     }
 
-    /** Explicit "Locate Me": re-enables location following and recentres once. */
     fun locateMe() {
         val outcome = _follow.value.onLocateMe(_location.value.activeFix, System.currentTimeMillis())
         _follow.value = outcome.state
         outcome.recenterOn?.let { point -> _camera.value = _camera.value.centeredOn(point, FOLLOW_ZOOM) }
     }
 
-    /**
-     * Explicit heading-follow toggle. The map starts tracking the compass immediately; the camera
-     * is recentred while a usable fix exists (outside the permission/GPS problem where the compass
-     * still works, the map simply rotates in place). Leaving returns to location following so the
-     * map keeps tracking the user's position.
-     */
     fun toggleHeadingFollow() {
         val current = _follow.value
         if (current.mode == CameraMode.FOLLOW_HEADING) {
@@ -225,7 +292,6 @@ class ExploreViewModel(
         _follow.value = outcome.state
         outcome.recenterOn?.let { point -> _camera.value = _camera.value.centeredOn(point, FOLLOW_ZOOM) }
 
-        // Align to the current reading right away, so the map does not wait for the next sample.
         lastHeadingCameraUpdateAt = 0L
         _heading.value.heading?.let { alignCameraToHeading(it.degreesFromNorth) }
     }
@@ -300,8 +366,6 @@ class ExploreViewModel(
         headingJob = viewModelScope.launch {
             provider.headings()
                 .onCompletion { cause ->
-                    // A normal completion means the provider had no usable sensor after all.
-                    // Cancellation (screen stopped) must not rewrite the state.
                     if ((cause == null) && (_heading.value.heading == null)) {
                         _heading.value = HeadingUiState.unavailable()
                         _follow.value = _follow.value.onHeadingUnavailable()
@@ -317,11 +381,6 @@ class ExploreViewModel(
         headingSmoother.reset()
     }
 
-    /**
-     * Applies declination (only with a fresh fix), smooths the angle on the unit circle and
-     * publishes a new state only when the change is visible. This is what keeps a 15–60 Hz sensor
-     * stream from recomposing the screen continuously.
-     */
     private fun onHeading(raw: Heading) {
         val declination = declinationDegreesOrNull()
         val isTrueNorth = declination != null
@@ -371,7 +430,6 @@ class ExploreViewModel(
             return
         }
 
-        // Cap the camera animation rate independently of the sensor rate.
         val now = System.currentTimeMillis()
         if (now - lastHeadingCameraUpdateAt < HEADING_CAMERA_INTERVAL_MILLIS) return
         lastHeadingCameraUpdateAt = now
@@ -380,27 +438,20 @@ class ExploreViewModel(
     }
 
     companion object {
-        /** Street-level zoom used when the camera moves to the user's own position. */
         const val FOLLOW_ZOOM: Double = 15.0
+        const val SEARCH_DEBOUNCE_MILLIS: Long = 350L
+        const val MIN_SEARCH_LENGTH: Int = 3
 
-        /** Publish at most once per degree; smaller changes are invisible but cause recomposition. */
         private const val HEADING_UPDATE_THRESHOLD_DEGREES: Float = 1.0f
-
-        /** Do not animate the map for sub-degree compass noise. */
         private const val CAMERA_HEADING_MIN_DELTA_DEGREES: Float = 1.0f
-
-        /** At most ~8 bearing animations per second, whatever the sensor rate. */
         private const val HEADING_CAMERA_INTERVAL_MILLIS: Long = 120L
 
-        /**
-         * Manual wiring: the providers are injected here, so the ViewModel never touches a
-         * `Context` and stays unit-testable with fakes.
-         */
         fun factory(
             locationProvider: LocationProvider,
             satelliteApiKey: String? = null,
             headingProvider: HeadingProvider? = null,
             declinationProvider: MagneticDeclinationProvider? = null,
+            placeRepository: PlaceRepository? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ExploreViewModel(
@@ -408,6 +459,7 @@ class ExploreViewModel(
                     satelliteApiKey = satelliteApiKey,
                     headingProvider = headingProvider,
                     declinationProvider = declinationProvider,
+                    placeRepository = placeRepository,
                 )
             }
         }

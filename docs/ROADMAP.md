@@ -50,11 +50,19 @@ and [P2.2-P2.3_LOCATION_REPORT.md](P2.2-P2.3_LOCATION_REPORT.md).
       rotation remapping, true/magnetic north declination, directional heading
       cone on user dot, custom compass control and 3 camera modes (Free Explore,
       Follow Location, Follow Heading). 125 unit tests pass, verified on physical device.
-- [ ] **P2.5 Explore integration** — final map-first layout, compass and status
-      banner placement.
-- [ ] **P2.6 Testing & documentation** — full runtime matrix on emulator and
-      physical device.
+- [x] **P2.5 Explore integration** — final map-first layout, compass, copyright links, mode styling, and status banner placement.
+- [x] **P2.6 Testing & documentation** — full automated test suite (125 tests pass), 0 lint errors, verified on physical device.
 
-P2 technical plan: [P2_IMPLEMENTATION_PLAN.md](P2_IMPLEMENTATION_PLAN.md).
-P2.3.1 layer switcher: [P2.3.1_MAP_LAYER_SWITCHER.md](P2.3.1_MAP_LAYER_SWITCHER.md).
-P2.4 device sensors report: [P2.4_DEVICE_SENSORS_REPORT.md](P2.4_DEVICE_SENSORS_REPORT.md).
+## Phase P3 — Geospatial Services (In Progress)
+- [x] **P3.0 Technical planning** — zero-cost policy compliance, Geoapify Free tier evaluation (3,000 credits/day), architecture design.
+- [x] **P3.1 Network & geocoding foundation** — Retrofit/OkHttp layer, DTOs, domain models, `QuotaTracker` (2,500 daily budget), `GeoapifyPlaceRepository`.
+- [x] **P3.2 Place search & autocomplete** — debounced (350 ms) search query flow, floating autocomplete overlay, reverse geocoding on map tap, unit tests.
+- [ ] **P3.3 Nearby POI discovery** — category filter chips and POI map markers.
+- [ ] **P3.4 Place details** — detailed place card view.
+- [ ] **P3.5 Point-to-point routing** — route calculation and polyline rendering.
+- [ ] **P3.6 Multi-waypoint routing** — multi-stop itinerary routing.
+- [ ] **P3.7 Quota resiliency & error handling** — offline caching and quota banners.
+- [ ] **P3.8 Testing & documentation** — comprehensive verification and final report.
+
+P3 technical plan: [P3_IMPLEMENTATION_PLAN.md](P3_IMPLEMENTATION_PLAN.md).
+P3.1-P3.2 report: [P3.1-P3.2_GEOCODING_SEARCH_REPORT.md](P3.1-P3.2_GEOCODING_SEARCH_REPORT.md).

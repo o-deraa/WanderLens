@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 /**
@@ -29,6 +30,7 @@ fun escapedBuildConfigString(value: String): String =
     "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 
 val maptilerApiKey = clientKey("MAPTILER_API_KEY")
+val geoapifyApiKey = clientKey("GEOAPIFY_API_KEY")
 
 /**
  * The key is resolved during configuration, so Gradle would not otherwise notice a change to
@@ -49,6 +51,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         buildConfigField("String", "MAPTILER_API_KEY", escapedBuildConfigString(maptilerApiKey))
+        buildConfigField("String", "GEOAPIFY_API_KEY", escapedBuildConfigString(geoapifyApiKey))
     }
     buildFeatures {
         compose = true
@@ -73,6 +76,13 @@ dependencies {
     implementation(libs.lifecycle.runtime.compose)
     implementation(libs.maplibre.android)
     implementation(libs.play.services.location)
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.converter.kotlinx.serialization)
+    implementation(libs.okhttp)
+    implementation(libs.okhttp.logging)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.datastore.preferences)
     debugImplementation(libs.compose.tooling)
     testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
 }
