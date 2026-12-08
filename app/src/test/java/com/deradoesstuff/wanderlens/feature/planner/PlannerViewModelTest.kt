@@ -11,6 +11,7 @@ import com.deradoesstuff.wanderlens.domain.model.AiUsage
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.GroundedAnswer
 import com.deradoesstuff.wanderlens.domain.model.ProviderState
+import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.model.VerifiedPlace
 import com.deradoesstuff.wanderlens.domain.model.isRetryable
 import com.deradoesstuff.wanderlens.domain.repository.AiRepository
@@ -76,6 +77,31 @@ class PlannerViewModelTest {
             return AiResult.Success("chat")
         }
 
+        override suspend fun recommendations(
+            prompt: String,
+            location: GeoPoint?,
+            locationLabel: String?,
+            transport: String?,
+            maxResults: Int,
+        ): AiResult<com.deradoesstuff.wanderlens.domain.model.RecommendationResult> =
+            AiResult.Success(
+                com.deradoesstuff.wanderlens.domain.model.RecommendationResult(
+                    intent = com.deradoesstuff.wanderlens.domain.model.TravelIntent(),
+                ),
+            )
+
+        override suspend fun itinerary(
+            prompt: String,
+            origin: GeoPoint?,
+            originLabel: String?,
+            destinations: List<com.deradoesstuff.wanderlens.domain.model.ItineraryDestination>,
+            departureTime: String?,
+            availableMinutes: Int?,
+            transport: TravelMode?,
+            allowReplacement: Boolean,
+            recalculateOnly: Boolean,
+        ): AiResult<com.deradoesstuff.wanderlens.domain.model.Itinerary> =
+            AiResult.Success(com.deradoesstuff.wanderlens.domain.model.Itinerary(title = "trip"))
         companion object {
             const val BASE_URL = "http://127.0.0.1:8000/"
         }

@@ -86,6 +86,9 @@ class RouteInfo(BaseModel):
     legs: Annotated[list[RouteLegInfo], Field(max_length=10)] = []
     waypoints: Annotated[list[GeoPoint], Field(min_length=2, max_length=10)]
     geometry_point_count: Annotated[int, Field(ge=0)] = 0
+    #: Provider geometry as returned, one list per LineString. Segments are never joined:
+    #: joining them would draw a straight line the provider never routed.
+    segments: Annotated[list[list[GeoPoint]], Field(max_length=10)] = []
     provider: Literal["geoapify"] = "geoapify"
     attribution: str = "© OpenStreetMap contributors"
 

@@ -214,4 +214,6 @@ def test_openapi_exposes_all_endpoints() -> None:
         "/api/v1/ai/chat",
         "/api/v1/ai/structured",
         "/api/v1/ai/grounded",
+        "/api/v1/ai/recommendations",
+        "/api/v1/ai/itinerary",
     }

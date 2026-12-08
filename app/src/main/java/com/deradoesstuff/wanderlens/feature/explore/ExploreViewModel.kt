@@ -23,6 +23,7 @@ import com.deradoesstuff.wanderlens.domain.model.FallbackRegion
 import com.deradoesstuff.wanderlens.domain.model.GeocodingResult
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.Heading
+import com.deradoesstuff.wanderlens.domain.model.ItineraryOverlay
 import com.deradoesstuff.wanderlens.domain.model.Place
 import com.deradoesstuff.wanderlens.domain.model.PlaceCategory
 import com.deradoesstuff.wanderlens.domain.model.Route
@@ -186,6 +187,10 @@ class ExploreViewModel(
     /** Coordinate dropped by the user, if any. Independent from the camera and from location. */
     private val _selectedPoint = MutableStateFlow<GeoPoint?>(null)
     val selectedPoint: StateFlow<GeoPoint?> = _selectedPoint.asStateFlow()
+
+    /** Route of a generated itinerary, drawn over the normal map. Null means none. */
+    private val _itineraryOverlay = MutableStateFlow<ItineraryOverlay?>(null)
+    val itineraryOverlay: StateFlow<ItineraryOverlay?> = _itineraryOverlay.asStateFlow()
 
     private val _mapLoadState = MutableStateFlow<UiState<Unit>>(UiState.Loading)
     val mapLoadState: StateFlow<UiState<Unit>> = _mapLoadState.asStateFlow()
@@ -546,6 +551,50 @@ class ExploreViewModel(
     fun clearSelectedPoint() {
         _selectedPoint.value = null
         _selectedPlace.value = null
+    }
+
+    /**
+     * Focus a place that came from outside Explore (e.g. a Planner recommendation).
+     *
+     * Deliberately does **not** enter [ExploreUiMode.PLACE_DETAILS]: that path is the
+     * deferred P3 crash when the place is the current location. The marker, map camera and
+     * selection are set so the place is visible with its information in the normal sheet.
+     */
+    fun focusExternalPlace(place: Place) {
+        programmaticQueryChange = true
+        searchJob?.cancel()
+        _searchState.value = SearchUiState.Idle
+        _query.value = ""
+        _selectedPlace.value = place
+        _selectedPoint.value = place.point
+        _camera.value = _camera.value.centeredOn(place.point, FOLLOW_ZOOM)
+        _uiMode.value = ExploreUiMode.EXPLORE
+    }
+
+    /**
+     * Show a generated itinerary on the map.
+     *
+     * Like [focusExternalPlace] this stays in [ExploreUiMode.EXPLORE]: the route is drawn over
+     * the normal map rather than entering the P3 place-details path. Stops keep their provider
+     * coordinates and the polyline keeps the provider's segments, so nothing here invents
+     * geography.
+     */
+    fun showItinerary(overlay: ItineraryOverlay) {
+        _itineraryOverlay.value = overlay.takeUnless { it.isEmpty }
+        _uiMode.value = ExploreUiMode.EXPLORE
+        fitItinerary()
+    }
+
+    /** Re-frame the itinerary without changing it, for the "Fit route" action. */
+    fun fitItinerary() {
+        val overlay = _itineraryOverlay.value ?: return
+        val fitted = MapCameraState.fitting(overlay.allPoints, base = _camera.value) ?: return
+        _follow.value = _follow.value.onCameraResetToFallback()
+        _camera.value = fitted
+    }
+
+    fun clearItinerary() {
+        _itineraryOverlay.value = null
     }
 
     private fun reverseGeocodeTap(point: GeoPoint) {

@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     gemini_model: str = APPROVED_MODEL
     ai_request_timeout_seconds: float = Field(default=30.0, gt=0, le=180)
+    #: One deadline for a whole AI user request, spanning tool execution, retries and
+    #: provider fallback. Individual provider timeouts stay as inner bounds.
+    ai_request_deadline_seconds: float = Field(default=60.0, gt=0, le=300)
     ai_max_output_tokens: int = Field(default=1024, gt=0, le=8192)
     ai_max_concurrent_requests: int = Field(default=2, gt=0, le=32)
     ai_request_budget: int = Field(default=50, gt=0, le=10_000)

@@ -20,6 +20,7 @@ from fastapi import FastAPI, Request, Response
 from app import __version__
 from app.api.routes import ai, health
 from app.config import Settings, get_settings
+from app.core.deadline import AiRequestDeadlineMiddleware
 from app.core.handlers import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.redaction import register_secret
@@ -96,6 +97,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return response
 
     register_exception_handlers(app)
+    # Outermost guard: one deadline for a whole AI request, across tool execution,
+    # retries and provider fallback. Provider timeouts remain inner bounds.
+    app.add_middleware(
+        AiRequestDeadlineMiddleware, seconds=resolved.ai_request_deadline_seconds
+    )
     app.include_router(health.router, prefix=API_PREFIX)
     app.include_router(ai.router, prefix=API_PREFIX)
     return app

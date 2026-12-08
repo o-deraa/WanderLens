@@ -32,6 +32,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,7 +66,9 @@ import com.deradoesstuff.wanderlens.domain.model.AiMessage
 import com.deradoesstuff.wanderlens.domain.model.AiRole
 import com.deradoesstuff.wanderlens.domain.model.AiRoute
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
+import com.deradoesstuff.wanderlens.domain.model.ItineraryOverlay
 import com.deradoesstuff.wanderlens.domain.model.VerifiedPlace
+import com.deradoesstuff.wanderlens.domain.model.isRetryable
 import com.deradoesstuff.wanderlens.domain.model.isRetryable
 import com.deradoesstuff.wanderlens.domain.model.userFacingMessage
 import kotlinx.coroutines.flow.first
@@ -82,9 +85,14 @@ import kotlin.time.Duration.Companion.seconds
 @Composable
 fun PlannerScreen(
     modifier: Modifier = Modifier,
+    onViewPlaceOnMap: (VerifiedPlace) -> Unit = {},
+    /** Show a generated itinerary's route on the Explore map. */
+    onViewRoute: (ItineraryOverlay) -> Unit = {},
     viewModel: PlannerViewModel = defaultPlannerViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val explore by viewModel.explore.collectAsStateWithLifecycle()
+    val trip by viewModel.trip.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -102,10 +110,79 @@ fun PlannerScreen(
     ) {
         StatusBar(
             state = state,
+            mode = explore.mode,
+            onModeChange = { viewModel.setMode(it) },
             onNewConversation = viewModel::newConversation,
             onRefresh = viewModel::refresh,
         )
         HorizontalDivider()
+
+        if (explore.mode == PlannerMode.EXPLORE) {
+            SmartExploreContent(
+                state = explore,
+                onQueryChange = { viewModel.onExploreQueryChange(it) },
+                onSearch = {
+                    keyboard?.hide()
+                    viewModel.search()
+                },
+                onCancel = { viewModel.cancelSearch() },
+                onRetry = { viewModel.retrySearch() },
+                onDismissError = { viewModel.dismissExploreError() },
+                onTransportChange = { viewModel.onTransportFilterChange(it) },
+                onViewOnMap = { place ->
+                    // Reuse the existing place-card → map contract.
+                    onViewPlaceOnMap(
+                        VerifiedPlace(
+                            placeId = place.placeId,
+                            name = place.displayTitle,
+                            formattedAddress = place.verified.formattedAddress,
+                            point = place.point,
+                            city = place.verified.city,
+                            district = place.verified.district,
+                            country = place.verified.country,
+                            openingHours = place.verified.openingHours,
+                            attribution = place.attribution,
+                        ),
+                    )
+                },
+                onAddToTrip = { viewModel.addToTrip(it) },
+                onRemoveFromTrip = { viewModel.removeFromTrip(it) },
+                onMoveInTrip = { id, offset -> viewModel.moveInTrip(id, offset) },
+                onClearTrip = { viewModel.clearTrip() },
+                modifier = Modifier.weight(1f),
+            )
+            return@Column
+        }
+
+        if (explore.mode == PlannerMode.TRIP) {
+            TripContent(
+                state = trip,
+                onPromptChange = { viewModel.onTripPromptChange(it) },
+                onGenerate = {
+                    keyboard?.hide()
+                    viewModel.generateTrip()
+                },
+                onRecalculate = { viewModel.recalculateTripRoute() },
+                onCancel = { viewModel.cancelTripGeneration() },
+                onRetry = { viewModel.retryTrip() },
+                onDismiss = { viewModel.dismissTripNotice() },
+                onSetTransport = { viewModel.setTripTransport(it) },
+                onSetDepartureTime = { viewModel.setDepartureTime(it) },
+                onSetAvailableMinutes = { viewModel.setAvailableMinutes(it) },
+                onSetVisitMinutes = { id, minutes -> viewModel.setVisitMinutes(id, minutes) },
+                onRemoveStop = { viewModel.removeFromTrip(it) },
+                onMoveStop = { id, offset -> viewModel.moveInTrip(id, offset) },
+                onViewRoute = { itinerary -> onViewRoute(itinerary.toOverlay()) },
+                onUseMyLocation = { viewModel.useMyLocationAsTripOrigin() },
+                onClearOrigin = { viewModel.setOrigin(null) },
+                // Adding stops reuses the Discover surface rather than duplicating search.
+                onAddStops = { viewModel.setMode(PlannerMode.EXPLORE) },
+                onNewTrip = { viewModel.newTrip() },
+                onClearStops = { viewModel.clearTrip() },
+                modifier = Modifier.weight(1f),
+            )
+            return@Column
+        }
 
         if (state.isEmpty && !state.isSending) {
             EmptyState(
@@ -164,38 +241,55 @@ fun PlannerScreen(
 @Composable
 private fun StatusBar(
     state: PlannerUiState,
+    mode: PlannerMode,
+    onModeChange: (PlannerMode) -> Unit,
     onNewConversation: () -> Unit,
     onRefresh: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ConnectionDot(state.connection)
-        Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = when (state.connection) {
-                    BackendConnection.CHECKING -> "Checking backend…"
-                    BackendConnection.ONLINE -> "Backend online"
-                    BackendConnection.OFFLINE -> "Backend offline"
-                },
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ConnectionDot(state.connection)
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = when (state.connection) {
+                        BackendConnection.CHECKING -> "Checking backend…"
+                        BackendConnection.ONLINE -> "Backend online"
+                        BackendConnection.OFFLINE -> "Backend offline"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                ProviderLine(state)
+            }
+            if (state.connection == BackendConnection.OFFLINE) {
+                IconButton(onClick = onRefresh) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Reconnect to backend")
+                }
+            }
+            if (!state.isEmpty && mode == PlannerMode.CHAT) {
+                IconButton(onClick = onNewConversation) {
+                    Icon(Icons.Default.Add, contentDescription = "New conversation")
+                }
+            }
+        }
+        // Mode switcher: chat stays available alongside Smart Explore and the Trip surface.
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+                selected = mode == PlannerMode.CHAT,
+                onClick = { onModeChange(PlannerMode.CHAT) },
+                label = { Text("Ask") },
             )
-            ProviderLine(state)
-        }
-        if (state.connection == BackendConnection.OFFLINE) {
-            IconButton(onClick = onRefresh) {
-                Icon(Icons.Default.Refresh, contentDescription = "Reconnect to backend")
-            }
-        }
-        if (!state.isEmpty) {
-            IconButton(onClick = onNewConversation) {
-                Icon(Icons.Default.Add, contentDescription = "New conversation")
-            }
+            FilterChip(
+                selected = mode == PlannerMode.EXPLORE,
+                onClick = { onModeChange(PlannerMode.EXPLORE) },
+                label = { Text("Discover") },
+            )
+            FilterChip(
+                selected = mode == PlannerMode.TRIP,
+                onClick = { onModeChange(PlannerMode.TRIP) },
+                label = { Text("Trip") },
+            )
         }
     }
 }

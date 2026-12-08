@@ -82,9 +82,10 @@ class GroundedOrchestrator:
         # such as "how far is that place on foot?" can resolve the id to real
         # coordinates instead of rejecting it as unverified.
         #
-        # These coordinates are CLIENT-SUPPLIED, not provider-verified: they are
-        # marked provider="client" so they are never reported as Geoapify data and
-        # never counted as grounding evidence on their own.
+        # TRUST: these coordinates are a client CLAIM about a place's identity —
+        # weaker than an explicitly selected position. They are marked
+        # provider="client" so they never carry provider attribution and never
+        # count as grounding evidence on their own.
         client_known: dict[str, VerifiedPlace] = {}
         for reference in context.known_places:
             if reference.point is None:
@@ -201,10 +202,13 @@ class GroundedOrchestrator:
             places=known_places,
             route=route,
         )
-        # A route built from client-echoed coordinates is provider-computed, but its
-        # endpoints were never verified on this request. Say so rather than implying
-        # the whole geometry came from the provider.
+        # A route built on client-echoed coordinates is provider-computed, but its
+        # endpoints were never verified on this request. That is weaker than a fully
+        # provider-verified route, so the overall status drops to "partial" rather
+        # than staying "verified" behind a warning nobody reads.
         if route is not None and client_only_ids:
+            if grounding == "verified":
+                grounding = "partial"
             warnings.append(
                 "This route starts or ends at a place whose coordinates were "
                 "supplied by the app rather than re-verified by the map provider."

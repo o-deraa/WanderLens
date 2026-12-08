@@ -359,7 +359,13 @@ def _parse_route(payload: dict[str, Any], waypoints: list[GeoPoint], mode: Trave
             legs.append(RouteLegInfo(distance_meters=leg_distance, duration_seconds=leg_time))
 
     geometry = feature.get("geometry") or {}
-    point_count = _count_geometry_points(geometry.get("coordinates") if isinstance(geometry, dict) else None)
+    coords = geometry.get("coordinates") if isinstance(geometry, dict) else None
+    segments = _parse_route_segments(coords)
+    point_count = (
+        sum(len(segment) for segment in segments)
+        if segments
+        else _count_geometry_points(coords)
+    )
 
     straight_line = sum(
         haversine_meters(waypoints[i], waypoints[i + 1]) for i in range(len(waypoints) - 1)
@@ -374,9 +380,53 @@ def _parse_route(payload: dict[str, Any], waypoints: list[GeoPoint], mode: Trave
             legs=legs,
             waypoints=waypoints,
             geometry_point_count=point_count,
+            segments=segments,
         )
     except ValueError as exc:
         raise GeoapifyError("invalid_response", f"Unusable route data: {exc}") from exc
+
+def _parse_route_segments(coords: Any) -> list[list[GeoPoint]]:
+    """Provider geometry as separate line segments.
+
+    A MultiLineString is kept as one list per LineString, in provider order. The segments
+    are never concatenated: a gap between two legs must stay a gap on the map rather than
+    becoming a straight line the provider never routed.
+    """
+    if not isinstance(coords, list) or not coords:
+        return []
+
+    def is_position(value: Any) -> bool:
+        return (
+            isinstance(value, list)
+            and len(value) >= 2
+            and all(isinstance(item, (int, float)) and not isinstance(item, bool) for item in value[:2])
+        )
+
+    if is_position(coords):
+        # A single position is not a line.
+        return []
+    if all(is_position(item) for item in coords):
+        lines: list[list[Any]] = [coords]
+    else:
+        lines = [item for item in coords if isinstance(item, list)]
+
+    segments: list[list[GeoPoint]] = []
+    for line in lines[:10]:
+        segment: list[GeoPoint] = []
+        for position in line:
+            if not is_position(position):
+                continue
+            longitude = _as_float(position[0])
+            latitude = _as_float(position[1])
+            if latitude is None or longitude is None:
+                continue
+            if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+                continue
+            segment.append(GeoPoint(latitude=latitude, longitude=longitude))
+        # A line needs at least two points to draw anything.
+        if len(segment) >= 2:
+            segments.append(segment)
+    return segments
 
 
 def _count_geometry_points(coords: Any) -> int:

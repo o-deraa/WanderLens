@@ -5,6 +5,10 @@ import com.deradoesstuff.wanderlens.domain.model.AiResult
 import com.deradoesstuff.wanderlens.domain.model.AiStatus
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.GroundedAnswer
+import com.deradoesstuff.wanderlens.domain.model.Itinerary
+import com.deradoesstuff.wanderlens.domain.model.ItineraryDestination
+import com.deradoesstuff.wanderlens.domain.model.RecommendationResult
+import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.model.VerifiedPlace
 
 /**
@@ -36,4 +40,40 @@ interface AiRepository {
 
     /** Plain text completion (no tools). Kept for simple prompts and diagnostics. */
     suspend fun chat(prompt: String, history: List<AiMessage> = emptyList()): AiResult<String>
+
+    /**
+     * Smart Explore: intent-based recommendations backed by real provider places.
+     *
+     * [location] is only ever sent when the caller has explicit consent; passing null keeps
+     * coordinates on the device.
+     */
+    suspend fun recommendations(
+        prompt: String,
+        location: GeoPoint? = null,
+        locationLabel: String? = null,
+        transport: String? = null,
+        maxResults: Int = 5,
+    ): AiResult<RecommendationResult>
+
+    /**
+     * Generate a single-day itinerary over the supplied destinations.
+     *
+     * [destinations] may be empty: the backend then discovers real candidates through the same
+     * pipeline the Discover tab uses, instead of inventing places.
+     *
+     * [allowReplacement] must stay false unless the user explicitly asks the AI to replace
+     * their chosen stops. [recalculateOnly] refreshes the route and schedule without calling the
+     * model, which is what the "Recalculate route" action uses.
+     */
+    suspend fun itinerary(
+        prompt: String,
+        origin: GeoPoint? = null,
+        originLabel: String? = null,
+        destinations: List<ItineraryDestination> = emptyList(),
+        departureTime: String? = null,
+        availableMinutes: Int? = null,
+        transport: TravelMode? = null,
+        allowReplacement: Boolean = false,
+        recalculateOnly: Boolean = false,
+    ): AiResult<Itinerary>
 }

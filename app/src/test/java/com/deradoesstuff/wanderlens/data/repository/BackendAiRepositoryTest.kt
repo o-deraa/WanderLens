@@ -8,6 +8,10 @@ import com.deradoesstuff.wanderlens.data.api.dto.GeoPointDto
 import com.deradoesstuff.wanderlens.data.api.dto.GroundedChatRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.GroundedChatResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.HealthDto
+import com.deradoesstuff.wanderlens.data.api.dto.ItineraryRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.ItineraryResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.RecommendationRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.RecommendationResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.VerifiedPlaceDto
 import com.deradoesstuff.wanderlens.domain.model.AiError
 import com.deradoesstuff.wanderlens.domain.model.AiMessage
@@ -77,6 +81,20 @@ class BackendAiRepositoryTest {
             lastGroundedRequest = body
             groundedCalls++
             return groundedResponse
+        }
+
+        override suspend fun recommendations(
+            body: RecommendationRequestDto,
+        ): Response<RecommendationResponseDto> = Response.success(RecommendationResponseDto())
+
+        var lastItineraryRequest: ItineraryRequestDto? = null
+
+        override suspend fun itinerary(
+            body: ItineraryRequestDto,
+        ): Response<ItineraryResponseDto> {
+            throwOn?.let { throw it }
+            lastItineraryRequest = body
+            return Response.success(ItineraryResponseDto())
         }
     }
 

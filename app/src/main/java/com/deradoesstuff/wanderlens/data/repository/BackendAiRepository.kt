@@ -8,16 +8,25 @@ import com.deradoesstuff.wanderlens.data.api.dto.ApiErrorBodyDto
 import com.deradoesstuff.wanderlens.data.api.dto.ChatRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.ChatTurnDto
 import com.deradoesstuff.wanderlens.data.api.dto.ConversationContextDto
+import com.deradoesstuff.wanderlens.data.api.dto.DestinationInputDto
 import com.deradoesstuff.wanderlens.data.api.dto.GeoPointDto
 import com.deradoesstuff.wanderlens.data.api.dto.GroundedChatRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.GroundedChatResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.LocationDto
 import com.deradoesstuff.wanderlens.data.api.dto.PlaceReferenceDto
+import com.deradoesstuff.wanderlens.data.api.dto.ItineraryLegDto
+import com.deradoesstuff.wanderlens.data.api.dto.ItineraryRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.ItineraryResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.ItineraryStopDto
+import com.deradoesstuff.wanderlens.data.api.dto.PlaceRecommendationDto
 import com.deradoesstuff.wanderlens.data.api.dto.ProviderStateDto
+import com.deradoesstuff.wanderlens.data.api.dto.RecommendationRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.RecommendationResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.RouteInfoDto
 import com.deradoesstuff.wanderlens.data.api.dto.SourceAttributionDto
 import com.deradoesstuff.wanderlens.data.api.dto.TokenUsageDto
 import com.deradoesstuff.wanderlens.data.api.dto.ToolCallReportDto
+import com.deradoesstuff.wanderlens.data.api.dto.TravelIntentDto
 import com.deradoesstuff.wanderlens.data.api.dto.VerifiedPlaceDto
 import com.deradoesstuff.wanderlens.domain.model.AiError
 import com.deradoesstuff.wanderlens.domain.model.AiGrounding
@@ -30,10 +39,25 @@ import com.deradoesstuff.wanderlens.domain.model.AiSource
 import com.deradoesstuff.wanderlens.domain.model.AiStatus
 import com.deradoesstuff.wanderlens.domain.model.AiToolCall
 import com.deradoesstuff.wanderlens.domain.model.AiUsage
+import com.deradoesstuff.wanderlens.domain.model.AreaOrigin
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.GroundedAnswer
+import com.deradoesstuff.wanderlens.domain.model.InferredAttributes
+import com.deradoesstuff.wanderlens.domain.model.Itinerary
+import com.deradoesstuff.wanderlens.domain.model.ItineraryDestination
+import com.deradoesstuff.wanderlens.domain.model.ItineraryLeg
+import com.deradoesstuff.wanderlens.domain.model.ItineraryStatus
+import com.deradoesstuff.wanderlens.domain.model.ItineraryStop
+import com.deradoesstuff.wanderlens.domain.model.ItineraryTotals
 import com.deradoesstuff.wanderlens.domain.model.PlaceCategory
+import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
 import com.deradoesstuff.wanderlens.domain.model.ProviderState
+import com.deradoesstuff.wanderlens.domain.model.RecommendationResult
+import com.deradoesstuff.wanderlens.domain.model.SearchArea
+import com.deradoesstuff.wanderlens.domain.model.ScheduleConflict
+import com.deradoesstuff.wanderlens.domain.model.TravelIntent
+import com.deradoesstuff.wanderlens.domain.model.TravelMode
+import com.deradoesstuff.wanderlens.domain.model.VerifiedAttributes
 import com.deradoesstuff.wanderlens.domain.model.VerifiedPlace
 import com.deradoesstuff.wanderlens.domain.repository.AiRepository
 import java.io.IOException
@@ -146,6 +170,79 @@ class BackendAiRepository(
             AiResult.Success(body.text)
         } else if (response.isSuccessful) {
             AiResult.Failure(AiError.MalformedResponse("Empty chat response."))
+        } else {
+            AiResult.Failure(mapHttpError(response.code(), response.errorBody()))
+        }
+    }
+
+    override suspend fun recommendations(
+        prompt: String,
+        location: GeoPoint?,
+        locationLabel: String?,
+        transport: String?,
+        maxResults: Int,
+    ): AiResult<RecommendationResult> = safeCall { api ->
+        val request = RecommendationRequestDto(
+            prompt = prompt,
+            // Consent gate: null keeps coordinates on the device.
+            location = location?.let { GeoPointDto(it.latitude, it.longitude) },
+            locationLabel = if (location != null) locationLabel else null,
+            transport = transport,
+            maxResults = maxResults.coerceIn(1, 10),
+        )
+        val response = api.recommendations(request)
+        val body = response.body()
+        if (response.isSuccessful && body != null) {
+            AiResult.Success(mapRecommendations(body))
+        } else if (response.isSuccessful) {
+            AiResult.Failure(AiError.MalformedResponse("Empty recommendation response."))
+        } else {
+            AiResult.Failure(mapHttpError(response.code(), response.errorBody()))
+        }
+    }
+
+    override suspend fun itinerary(
+        prompt: String,
+        origin: GeoPoint?,
+        originLabel: String?,
+        destinations: List<ItineraryDestination>,
+        departureTime: String?,
+        availableMinutes: Int?,
+        transport: TravelMode?,
+        allowReplacement: Boolean,
+        recalculateOnly: Boolean,
+    ): AiResult<Itinerary> = safeCall { api ->
+        val request = ItineraryRequestDto(
+            prompt = prompt,
+            origin = origin?.let { GeoPointDto(it.latitude, it.longitude) },
+            originLabel = if (origin != null) originLabel else null,
+            destinations = destinations.map { destination ->
+                val place = destination.place
+                DestinationInputDto(
+                    placeId = place.placeId,
+                    name = place.name,
+                    point = GeoPointDto(place.point.latitude, place.point.longitude),
+                    // Every destination here came from a provider result on this or a
+                    // previous turn; a client-claimed identity is never sent as verified.
+                    origin = "provider",
+                    visitMinutes = destination.visitMinutes,
+                    activity = destination.activity,
+                    openingHours = place.verified.openingHours,
+                    formattedAddress = place.verified.formattedAddress,
+                )
+            },
+            departureTime = departureTime,
+            availableMinutes = availableMinutes,
+            transport = transport?.apiValue,
+            allowReplacement = allowReplacement,
+            recalculateOnly = recalculateOnly,
+        )
+        val response = api.itinerary(request)
+        val body = response.body()
+        if (response.isSuccessful && body != null) {
+            AiResult.Success(mapItinerary(body))
+        } else if (response.isSuccessful) {
+            AiResult.Failure(AiError.MalformedResponse("Empty itinerary response."))
         } else {
             AiResult.Failure(mapHttpError(response.code(), response.errorBody()))
         }
@@ -356,5 +453,132 @@ internal fun ProviderStateDto.toDomain(providerKey: String): ProviderState = Pro
     circuitOpen = circuit?.open ?: false,
     requestsRemaining = requestsRemaining,
     tokensRemaining = tokensRemaining,
+)
+
+// ----------------------------------------------------------- Smart Explore mapping
+internal fun mapRecommendations(dto: RecommendationResponseDto): RecommendationResult =
+    RecommendationResult(
+        intent = dto.intent.toDomain(),
+        recommendations = dto.recommendations.map { it.toDomain() },
+        grounding = AiGrounding.fromWire(dto.grounding),
+        warnings = dto.warnings,
+        limitations = dto.limitations,
+        provider = AiProvider.fromWire(dto.provider),
+        model = dto.model,
+        fallbackUsed = dto.fallbackUsed,
+    )
+
+internal fun TravelIntentDto.toDomain(): TravelIntent = TravelIntent(
+    activities = activities,
+    categories = categories,
+    area = area?.let {
+        SearchArea(
+            center = GeoPoint(
+                latitude = it.center.latitude.coerceIn(-90.0, 90.0),
+                longitude = it.center.longitude.coerceIn(-180.0, 180.0),
+            ),
+            origin = AreaOrigin.fromWire(it.origin),
+            label = it.label,
+        )
+    },
+    searchRadiusMeters = searchRadiusMeters,
+    // A missing constraint stays null: never converted to a fabricated default.
+    availableMinutes = availableMinutes,
+    budgetAmount = budgetAmount,
+    budgetCurrency = budgetCurrency,
+    transport = transport?.let { raw -> TravelMode.entries.firstOrNull { it.apiValue == raw } },
+    preferences = preferences,
+    accessibility = accessibility,
+    assumptions = assumptions,
+    unknown = unknown,
+)
+
+internal fun PlaceRecommendationDto.toDomain(): PlaceRecommendation = PlaceRecommendation(
+    placeId = placeId,
+    name = name,
+    point = GeoPoint(
+        latitude = point.latitude.coerceIn(-90.0, 90.0),
+        longitude = point.longitude.coerceIn(-180.0, 180.0),
+    ),
+    verified = VerifiedAttributes(
+        formattedAddress = verified.formattedAddress,
+        categories = verified.categories,
+        city = verified.city,
+        district = verified.district,
+        country = verified.country,
+        postcode = verified.postcode,
+        // Kept null when the provider did not return it; never synthesised.
+        openingHours = verified.openingHours,
+    ),
+    inferred = InferredAttributes(
+        reason = inferred.reason,
+        confidence = inferred.confidence.coerceIn(0.0, 1.0),
+        matches = inferred.matches,
+    ),
+    distanceMeters = distanceMeters,
+    attribution = attribution,
+)
+
+// ------------------------------------------------------------- Itinerary mapping
+internal fun mapItinerary(dto: ItineraryResponseDto): Itinerary = Itinerary(
+    title = dto.title,
+    summary = dto.summary,
+    stops = dto.stops.map { it.toDomain() },
+    legs = dto.legs.map { it.toDomain() },
+    originLeg = dto.originLeg?.toDomain(),
+    totals = ItineraryTotals(
+        travelMinutes = dto.totals.travelMinutes,
+        visitMinutes = dto.totals.visitMinutes,
+        totalMinutes = dto.totals.totalMinutes,
+        distanceMeters = dto.totals.distanceMeters,
+        stopCount = dto.totals.stopCount,
+        legCount = dto.totals.legCount,
+        unroutableLegs = dto.totals.unroutableLegs,
+    ),
+    status = when (dto.status.lowercase()) {
+        "ok" -> ItineraryStatus.OK
+        "partial" -> ItineraryStatus.PARTIAL
+        "unroutable" -> ItineraryStatus.UNROUTABLE
+        else -> ItineraryStatus.UNKNOWN
+    },
+    geometry = dto.geometry.map { segment ->
+        segment.map { GeoPoint(it.latitude, it.longitude) }
+    },
+    grounding = AiGrounding.fromWire(dto.grounding),
+    assumptions = dto.assumptions,
+    warnings = dto.warnings,
+    conflicts = dto.conflicts.map { ScheduleConflict(kind = it.kind, message = it.message) },
+    limitations = dto.limitations,
+    provider = AiProvider.fromWire(dto.provider),
+    model = dto.model,
+    fallbackUsed = dto.fallbackUsed,
+)
+
+internal fun ItineraryStopDto.toDomain(): ItineraryStop = ItineraryStop(
+    order = order,
+    placeId = placeId,
+    name = name,
+    point = GeoPoint(
+        latitude = point.latitude.coerceIn(-90.0, 90.0),
+        longitude = point.longitude.coerceIn(-180.0, 180.0),
+    ),
+    activity = activity,
+    visitMinutes = visitMinutes,
+    visitSource = visitSource,
+    arrivalTime = arrivalTime,
+    departureTime = departureTime,
+    openingHours = openingHours,
+    formattedAddress = formattedAddress,
+)
+
+internal fun ItineraryLegDto.toDomain(): ItineraryLeg = ItineraryLeg(
+    order = order,
+    fromPlaceId = fromPlaceId,
+    toPlaceId = toPlaceId,
+    mode = TravelMode.entries.firstOrNull { it.apiValue == mode } ?: TravelMode.WALK,
+    // Null stays null: an unrouted leg is unknown, not zero.
+    distanceMeters = distanceMeters,
+    durationSeconds = durationSeconds,
+    isRouted = status == "ok",
 )
 

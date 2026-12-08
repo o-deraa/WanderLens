@@ -267,13 +267,15 @@ route endpoint came from the client. The second is a one-line change to
 5. **First answer is slow** (10–20 s): a real provider round-trip plus Geoapify lookups.
 6. Backend quota counters assume one process; two instances sharing one SQLite file are not
    a supported setup.
-7. **P3 status.** No P3 defect was remediated or introduced here. The three P3 reports
-   record all seven runtime defects as PASS and publish no deferred-defect list; a code
-   search of `app/src/main` found no `TODO`/`FIXME` and no unimplemented place-details path,
-   so **no P3 defect could be substantiated from the repository**. Two P3 lint warnings
-   remain (`ModifierParameter` at `WanderLensMap.kt:104`, `UseKtx` at
-   `ExploreScreen.kt:1351`) and are untouched. If a P3 issue is known outside the repo, it
-   is not recorded in version control — that gap should be closed before P5.
+7. **P3 deferred defect: current-location place-details crash.** The user reproduced a
+   crash when opening place details for the current location; it was confirmed manually and
+   then rolled back, so it is **absent from this tree**. This defect is real and deferred —
+   it was verified by user observation at runtime, which authoritative evidence outranks the
+   absence of a `TODO` marker or a failing automated test. It is **not** remediated in P4 or
+   P5.0–P5.3, and any P5 feature must avoid that path (Smart Explore deliberately focuses a
+   place by its provider coordinates rather than opening details for the current location).
+   Two P3 lint warnings also remain (`ModifierParameter` at `WanderLensMap.kt:104`, `UseKtx`
+   at `ExploreScreen.kt:1351`) and are untouched.
 
 ---
 

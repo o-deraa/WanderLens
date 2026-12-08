@@ -124,10 +124,56 @@ P3 final verification report: [P3_FINAL_VERIFICATION_REPORT.md](P3_FINAL_VERIFIC
       route cards. Model and provider names are hidden from the UI.
 - [x] **P4.8 Verification** — 250 backend tests, 200 Android unit tests, `assembleDebug`,
       `lintDebug` (0 errors), plus live on-device end-to-end verification.
+- [x] **P5.0–P5.1 Travel intent** — structured `TravelIntent` where unstated constraints
+      stay `null` and backend-filled defaults are declared in `assumptions`.
+- [x] **P5.2 Smart Explore** — `POST /ai/recommendations`, typed recommendations with
+      verified attributes separated from AI-inferred suitability, provider-only places,
+      hallucinated ids dropped. Live-verified end to end.
+- [x] **P5.3 Interactive recommendations** — View on map (routed through
+      `focusExternalPlace` to avoid the deferred P3 crash path) and an in-memory
+      `ItineraryDraft` with duplicate prevention and a 10-waypoint ceiling.
+- [x] **P5.4–P5.5 Itinerary generation and multi-destination routing** —
+      `POST /ai/itinerary`: the AI proposes order, activity and visit length only; route,
+      distance and schedule are computed from Geoapify. MultiLineString segments are
+      preserved, the origin hop is reported separately, conflicts are stated with numbers.
+- [x] **P5.6 Trip editing and regeneration** — Trip surface with an editable draft, local
+      schedule recomputation, route invalidation, explicit route refresh (`recalculate_only`,
+      no model call) and failure-safe regeneration.
+- [x] **P5.7 Unified active trip** — the generated plan is written into the draft
+      (`TripActions.draftFrom`), so Trip and Discover share one ordered collection and the
+      counter matches the plan. `addToTrip` appends; recalculation sends every active
+      destination and never reorders or drops one; duplicates are refused; the 10-waypoint
+      ceiling counts the origin on both sides (backend validator + Android capacity);
+      `newTrip()`/`clearTrip()` behind confirm dialogs.
+- [x] **P5.8 Time-constrained generation** — `explicit_minutes` reads a stated duration and
+      beats the selected chip with disclosure; the ceiling is no longer a target
+      (`_target_stop_count` + one over-fetch + `_fit_to_budget` trimming only unpinned
+      trailing stops); round-robin category search; one `TripUiState.summary` snapshot so
+      "Fits" requires a stated budget, complete routing, no conflict and the arithmetic.
+- [x] **P5.7–P5.8 device acceptance** — user-confirmed passed on a physical device, including
+      the active-trip fixes.
+- [x] **P5.3–P5.6 device acceptance** — user-confirmed passed on a physical device. Automated
+      `adb shell input` remains blocked by MIUI (`INJECT_EVENTS`); that is an automation
+      limit, not a feature defect.
+
+## Phase P5 — acceptance (USER-CONFIRMED)
+
+The project owner confirmed on a physical device that the P5 Smart Explore and Adventure
+Planner behaviour, including the P5.7–P5.8 active-trip and time-budget fixes, works as
+documented. Recorded as an owner statement; no individual test-by-test evidence is
+reproduced here. Carried out of P5:
+
+- [x] Branch `feat/p5-smart-explore-planner` committed and pushed as
+      `feat: implement AI smart explore and adventure planner`.
+- [ ] **P3 current-location place-details crash** — still deferred by the owner; untouched.
+      P5 routes around it (`focusExternalPlace` / `showItinerary`, never `selectPlace`).
 
 P4 foundation report: [P4.1-P4.3_AI_FOUNDATION_REPORT.md](P4.1-P4.3_AI_FOUNDATION_REPORT.md).
 P4 orchestration report: [P4.4-P4.6_AI_ORCHESTRATION_REPORT.md](P4.4-P4.6_AI_ORCHESTRATION_REPORT.md).
 P4 multi-provider report: [P4_MULTI_PROVIDER_AI_REPORT.md](P4_MULTI_PROVIDER_AI_REPORT.md).
 P4 final verification: [P4_FINAL_VERIFICATION_REPORT.md](P4_FINAL_VERIFICATION_REPORT.md).
+P5 Smart Explore report: [P5.0-P5.3_SMART_EXPLORE_REPORT.md](P5.0-P5.3_SMART_EXPLORE_REPORT.md).
+P5 itinerary report: [P5.4-P5.6_ITINERARY_REPORT.md](P5.4-P5.6_ITINERARY_REPORT.md).
+P5 active-trip and time-budget report: [P5.7-P5.8_ACTIVE_TRIP_REPORT.md](P5.7-P5.8_ACTIVE_TRIP_REPORT.md).
 
 

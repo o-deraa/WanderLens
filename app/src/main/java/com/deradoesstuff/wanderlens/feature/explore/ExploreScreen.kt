@@ -102,7 +102,12 @@ import com.deradoesstuff.wanderlens.core.permissions.LocationPermissionState
 import com.deradoesstuff.wanderlens.data.location.FusedLocationProviderImpl
 import com.deradoesstuff.wanderlens.data.sensor.GeomagneticDeclinationProvider
 import com.deradoesstuff.wanderlens.data.sensor.RotationVectorHeadingProvider
+import com.deradoesstuff.wanderlens.core.navigation.ExploreRequest
+import com.deradoesstuff.wanderlens.core.navigation.ItineraryMapRequest
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
+import com.deradoesstuff.wanderlens.domain.model.ItineraryOverlay
+import com.deradoesstuff.wanderlens.domain.model.Place
+import com.deradoesstuff.wanderlens.domain.model.PlaceCategory
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -129,7 +134,18 @@ private val CompactHeightThreshold = 480.dp
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> Unit) {
+fun ExploreScreen(
+    onPlanner: () -> Unit,
+    onGuide: () -> Unit,
+    onProfile: () -> Unit,
+    focusRequest: ExploreRequest? = null,
+    onFocusConsumed: () -> Unit = {},
+    /** One-shot request to show a generated itinerary's route. */
+    itineraryRequest: ItineraryMapRequest? = null,
+    onItineraryConsumed: () -> Unit = {},
+    /** Returns to the Trip surface, so a route view is never a dead end. */
+    onReturnToTrip: () -> Unit = {},
+) {
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val headingProvider = remember(context) {
@@ -156,6 +172,35 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
     }
     val vm: ExploreViewModel = viewModel(factory = factory)
 
+    // Consume a one-shot "focus this place" request from Planner. Uses focusExternalPlace,
+    // which never enters PLACE_DETAILS, so the deferred P3 current-location crash path is
+    // not reached.
+    LaunchedEffect(focusRequest?.id) {
+        val request = focusRequest ?: return@LaunchedEffect
+        val place = request.place
+        vm.focusExternalPlace(
+            Place(
+                id = place.id,
+                name = place.name,
+                formattedAddress = place.formattedAddress,
+                point = place.point,
+                category = PlaceCategory.OTHER,
+                city = place.city,
+                district = place.district,
+                country = place.country,
+            ),
+        )
+        onFocusConsumed()
+    }
+
+    // Consume a one-shot "show this itinerary" request from the Trip surface. Same reasoning
+    // as above: showItinerary stays in EXPLORE, so no P3 place-details path is entered.
+    LaunchedEffect(itineraryRequest?.id) {
+        val request = itineraryRequest ?: return@LaunchedEffect
+        vm.showItinerary(request.itinerary)
+        onItineraryConsumed()
+    }
+
     val query by vm.query.collectAsStateWithLifecycle()
     val camera by vm.camera.collectAsStateWithLifecycle()
     val selectedPoint by vm.selectedPoint.collectAsStateWithLifecycle()
@@ -176,6 +221,7 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
     val waypoints by vm.waypoints.collectAsStateWithLifecycle()
     val routeState by vm.routeState.collectAsStateWithLifecycle()
     val uiMode by vm.uiMode.collectAsStateWithLifecycle()
+    val itineraryOverlay by vm.itineraryOverlay.collectAsStateWithLifecycle()
 
     var permission by remember { mutableStateOf<LocationPermissionState>(LocationPermissionState.Unknown) }
 
@@ -306,6 +352,7 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
                     styleUrl = styleUrl,
                     heading = heading.heading,
                     route = route,
+                    itinerary = itineraryOverlay,
                     nearbyPlaces = nearbyPlaces,
                     onCameraIdle = vm::onMapCameraIdle,
                     onMapTap = vm::onMapTap,
@@ -340,6 +387,15 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
                         onSelectCategory = vm::selectCategory,
                         modifier = Modifier.fillMaxWidth(),
                     )
+
+                    itineraryOverlay?.let { overlay ->
+                        ItineraryRouteCard(
+                            overlay = overlay,
+                            onFit = vm::fitItinerary,
+                            onClear = vm::clearItinerary,
+                            onBackToTrip = onReturnToTrip,
+                        )
+                    }
 
                     location.banner()?.let { banner ->
                         LocationBannerCard(

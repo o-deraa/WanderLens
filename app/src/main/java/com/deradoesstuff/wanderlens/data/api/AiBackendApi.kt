@@ -6,6 +6,10 @@ import com.deradoesstuff.wanderlens.data.api.dto.ChatResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.GroundedChatRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.GroundedChatResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.HealthDto
+import com.deradoesstuff.wanderlens.data.api.dto.ItineraryRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.ItineraryResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.RecommendationRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.RecommendationResponseDto
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -32,6 +36,14 @@ interface AiBackendApi {
 
     @POST("api/v1/ai/grounded")
     suspend fun grounded(@Body body: GroundedChatRequestDto): Response<GroundedChatResponseDto>
+
+    @POST("api/v1/ai/recommendations")
+    suspend fun recommendations(
+        @Body body: RecommendationRequestDto,
+    ): Response<RecommendationResponseDto>
+
+    @POST("api/v1/ai/itinerary")
+    suspend fun itinerary(@Body body: ItineraryRequestDto): Response<ItineraryResponseDto>
 
     companion object {
         /** Path prefix appended to the resolved base URL. */

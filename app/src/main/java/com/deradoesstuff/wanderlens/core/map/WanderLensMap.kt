@@ -21,6 +21,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.deradoesstuff.wanderlens.core.common.UiState
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.Heading
+import com.deradoesstuff.wanderlens.domain.model.ItineraryOverlay
 import com.deradoesstuff.wanderlens.domain.model.Place
 import com.deradoesstuff.wanderlens.domain.model.Route
 import com.deradoesstuff.wanderlens.domain.model.UserLocation
@@ -38,9 +39,12 @@ import org.maplibre.android.maps.Style
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
+import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import org.maplibre.geojson.Polygon
 
@@ -62,9 +66,22 @@ private const val ROUTE_LAYER_ID = "wanderlens-route-line"
 private const val POI_SOURCE_ID = "wanderlens-poi"
 private const val POI_LAYER_ID = "wanderlens-poi-dots"
 
+/** Generated-itinerary overlays: the route and its numbered stops. */
+private const val ITINERARY_ROUTE_SOURCE_ID = "wanderlens-itinerary-route"
+private const val ITINERARY_ROUTE_LAYER_ID = "wanderlens-itinerary-route-line"
+private const val ITINERARY_STOP_SOURCE_ID = "wanderlens-itinerary-stops"
+private const val ITINERARY_STOP_LAYER_ID = "wanderlens-itinerary-stop-dots"
+private const val ITINERARY_STOP_LABEL_LAYER_ID = "wanderlens-itinerary-stop-numbers"
+
+/** Feature property holding the stop number drawn inside its marker. */
+private const val STOP_LABEL_PROPERTY = "stop_number"
+
 private const val SELECTION_COLOR = "#23634F"
 private const val SELECTION_STROKE_COLOR = "#FFFFFFFF"
 private const val POI_COLOR = "#E53935"
+
+/** Itinerary green, distinct from both the POI red and the "you are here" blue. */
+private const val ITINERARY_COLOR = "#1B5E20"
 
 /** Standard "you are here" blue, deliberately distinct from the green selection pin. */
 private const val USER_COLOR = "#1E88E5"
@@ -96,6 +113,8 @@ fun WanderLensMap(
     /** Device orientation; drawn as a cone attached to the user dot, never the GPS bearing. */
     heading: Heading?,
     route: Route? = null,
+    /** Generated itinerary route and numbered stops, or null when nothing is shown. */
+    itinerary: ItineraryOverlay? = null,
     nearbyPlaces: List<Place> = emptyList(),
     onCameraIdle: (MapCameraState) -> Unit,
     onMapTap: (GeoPoint) -> Unit,
@@ -308,6 +327,17 @@ fun WanderLensMap(
         routeSource.setGeoJson(route.toFeatureCollection())
     }
 
+    // Keep the generated itinerary's route and numbered stops in sync.
+    LaunchedEffect(itinerary, style) {
+        val loadedStyle = style ?: return@LaunchedEffect
+        val routeSource = loadedStyle
+            .getSourceAs<GeoJsonSource>(ITINERARY_ROUTE_SOURCE_ID) ?: return@LaunchedEffect
+        val stopSource = loadedStyle
+            .getSourceAs<GeoJsonSource>(ITINERARY_STOP_SOURCE_ID) ?: return@LaunchedEffect
+        routeSource.setGeoJson(itinerary.toRouteFeatureCollection())
+        stopSource.setGeoJson(itinerary.toStopFeatureCollection())
+    }
+
     // Keep POI markers in sync with [nearbyPlaces].
     LaunchedEffect(nearbyPlaces, style) {
         val loadedStyle = style ?: return@LaunchedEffect
@@ -377,10 +407,24 @@ private fun addOverlayLayers(loadedStyle: Style) {
     loadedStyle.addSource(GeoJsonSource(HEADING_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(USER_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(SELECTION_SOURCE_ID))
-    // Bottom to top: route line, POI dots, accuracy area, heading cone, user dot, selection pin.
+    loadedStyle.addSource(GeoJsonSource(ITINERARY_ROUTE_SOURCE_ID))
+    loadedStyle.addSource(GeoJsonSource(ITINERARY_STOP_SOURCE_ID))
+    // Bottom to top: route lines, POI dots, accuracy area, heading cone, user dot,
+    // itinerary stops, selection pin.
     loadedStyle.addLayer(
         org.maplibre.android.style.layers.LineLayer(ROUTE_LAYER_ID, ROUTE_SOURCE_ID).withProperties(
             PropertyFactory.lineColor(USER_COLOR),
+            PropertyFactory.lineWidth(5f),
+            PropertyFactory.lineCap(org.maplibre.android.style.layers.Property.LINE_CAP_ROUND),
+            PropertyFactory.lineJoin(org.maplibre.android.style.layers.Property.LINE_JOIN_ROUND),
+        ),
+    )
+    loadedStyle.addLayer(
+        org.maplibre.android.style.layers.LineLayer(
+            ITINERARY_ROUTE_LAYER_ID,
+            ITINERARY_ROUTE_SOURCE_ID,
+        ).withProperties(
+            PropertyFactory.lineColor(ITINERARY_COLOR),
             PropertyFactory.lineWidth(5f),
             PropertyFactory.lineCap(org.maplibre.android.style.layers.Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(org.maplibre.android.style.layers.Property.LINE_JOIN_ROUND),
@@ -423,6 +467,24 @@ private fun addOverlayLayers(loadedStyle: Style) {
             PropertyFactory.circleStrokeWidth(3f),
         ),
     )
+    loadedStyle.addLayer(
+        CircleLayer(ITINERARY_STOP_LAYER_ID, ITINERARY_STOP_SOURCE_ID).withProperties(
+            PropertyFactory.circleColor(ITINERARY_COLOR),
+            PropertyFactory.circleRadius(11f),
+            PropertyFactory.circleStrokeColor(SELECTION_STROKE_COLOR),
+            PropertyFactory.circleStrokeWidth(2f),
+        ),
+    )
+    loadedStyle.addLayer(
+        SymbolLayer(ITINERARY_STOP_LABEL_LAYER_ID, ITINERARY_STOP_SOURCE_ID).withProperties(
+            PropertyFactory.textField(Expression.get(STOP_LABEL_PROPERTY)),
+            PropertyFactory.textSize(11f),
+            PropertyFactory.textColor("#FFFFFF"),
+            // The number belongs to its own marker, so it must not be re-placed or hidden.
+            PropertyFactory.textAllowOverlap(true),
+            PropertyFactory.textIgnorePlacement(true),
+        ),
+    )
 }
 
 private fun MapCameraState.toCameraPosition(): CameraPosition = CameraPosition.Builder()
@@ -448,8 +510,37 @@ private fun Route?.toFeatureCollection(): FeatureCollection {
     if (this == null || geometry.isEmpty()) return EMPTY_FEATURES
     val points = geometry.map { Point.fromLngLat(it.longitude, it.latitude) }
     return FeatureCollection.fromFeatures(
-        listOf(Feature.fromGeometry(org.maplibre.geojson.LineString.fromLngLats(points))),
+        listOf(Feature.fromGeometry(LineString.fromLngLats(points))),
     )
+}
+
+/**
+ * One LineString feature per provider segment.
+ *
+ * Segments are emitted separately rather than concatenated: joining two legs would draw a
+ * straight line across ground the provider never routed.
+ */
+private fun ItineraryOverlay?.toRouteFeatureCollection(): FeatureCollection {
+    if (this == null || segments.isEmpty()) return EMPTY_FEATURES
+    val features = segments
+        .filter { it.size >= 2 }
+        .map { segment ->
+            Feature.fromGeometry(
+                LineString.fromLngLats(segment.map { Point.fromLngLat(it.longitude, it.latitude) }),
+            )
+        }
+    return FeatureCollection.fromFeatures(features)
+}
+
+/** Numbered stop markers: the number is a provider-ordered position, not a ranking. */
+private fun ItineraryOverlay?.toStopFeatureCollection(): FeatureCollection {
+    if (this == null || stops.isEmpty()) return EMPTY_FEATURES
+    val features = stops.map { stop ->
+        Feature.fromGeometry(Point.fromLngLat(stop.point.longitude, stop.point.latitude)).apply {
+            addStringProperty(STOP_LABEL_PROPERTY, stop.order.toString())
+        }
+    }
+    return FeatureCollection.fromFeatures(features)
 }
 
 private fun List<Place>.toPoiFeatureCollection(): FeatureCollection {

@@ -69,6 +69,41 @@ data class MapCameraState(
                 tilt = tilt.coerceIn(MIN_TILT, MAX_TILT),
             )
 
+        /**
+         * Viewport that shows every point in [points], or `null` when there is nothing to fit.
+         *
+         * Zoom is chosen from the geographic span rather than from a fixed level, so a short
+         * city walk and a long day trip are both framed without the caller guessing. Bearing
+         * and tilt are untouched: fitting must not re-orient the map behind the user.
+         */
+        fun fitting(points: List<GeoPoint>, base: MapCameraState = DEFAULT): MapCameraState? {
+            if (points.isEmpty()) return null
+            val minLat = points.minOf { it.latitude }
+            val maxLat = points.maxOf { it.latitude }
+            val minLon = points.minOf { it.longitude }
+            val maxLon = points.maxOf { it.longitude }
+            val center = GeoPoint((minLat + maxLat) / 2.0, (minLon + maxLon) / 2.0)
+            val span = maxOf(maxLat - minLat, maxLon - minLon)
+            return base.copy(
+                target = center,
+                zoom = zoomForSpan(span).coerceIn(MIN_ZOOM, MAX_ZOOM),
+            )
+        }
+
+        /** Coarse zoom for a span in degrees. Coarse on purpose: it is a framing choice, not a fact. */
+        internal fun zoomForSpan(spanDegrees: Double): Double = when {
+            spanDegrees <= 0.002 -> 16.0
+            spanDegrees <= 0.005 -> 15.0
+            spanDegrees <= 0.01 -> 14.0
+            spanDegrees <= 0.02 -> 13.0
+            spanDegrees <= 0.04 -> 12.0
+            spanDegrees <= 0.08 -> 11.0
+            spanDegrees <= 0.16 -> 10.0
+            spanDegrees <= 0.4 -> 9.0
+            spanDegrees <= 1.0 -> 8.0
+            else -> 7.0
+        }
+
         private fun normalizeBearing(bearing: Double): Double {
             val wrapped = bearing % 360.0
             return if (wrapped < 0.0) wrapped + 360.0 else wrapped

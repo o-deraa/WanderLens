@@ -11,6 +11,9 @@ import com.deradoesstuff.wanderlens.domain.model.AiResult
 import com.deradoesstuff.wanderlens.domain.model.AiRole
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.GroundedAnswer
+import com.deradoesstuff.wanderlens.domain.model.ItineraryDraft
+import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
+import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.repository.AiRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -28,16 +31,92 @@ import kotlinx.coroutines.launch
  * class only reports what the backend says it used.
  */
 class PlannerViewModel(
-    private val repository: AiRepository,
+    internal val repository: AiRepository,
     /** Returns the current fix only when the user has enabled location sharing. */
-    private val locationSource: suspend () -> GeoPoint? = { null },
+    internal val locationSource: suspend () -> GeoPoint? = { null },
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(PlannerUiState())
+    internal val _state = MutableStateFlow(PlannerUiState())
     val state: StateFlow<PlannerUiState> = _state.asStateFlow()
 
+    internal val _explore = MutableStateFlow(SmartExploreUiState())
+    val explore: StateFlow<SmartExploreUiState> = _explore.asStateFlow()
+
+    internal val _trip = MutableStateFlow(TripUiState())
+    val trip: StateFlow<TripUiState> = _trip.asStateFlow()
+
     private var sendJob: Job? = null
+    internal var exploreJob: Job? = null
+    internal var tripJob: Job? = null
     private var nextMessageId = 0L
+
+    /** Run an intent-based recommendation search. No-op while one is in flight. */
+    fun search() {
+        if (_explore.value.isSearching) return
+        val query = _explore.value.query.trim()
+        if (query.isEmpty()) return
+        dispatchExplore(query)
+    }
+
+    internal fun dispatchExplore(query: String) {
+        _explore.update {
+            it.copy(isSearching = true, error = null, failedQuery = null, notice = null)
+        }
+        exploreJob = viewModelScope.launch {
+            try {
+                // Consent gate: coordinates are attached only when sharing is on.
+                val location = if (_state.value.shareLocation) {
+                    try {
+                        locationSource()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        _explore.update {
+                            it.copy(notice = "Location unavailable; searching without it.")
+                        }
+                        null
+                    }
+                } else {
+                    null
+                }
+                val filters = _explore.value.filters
+                when (
+                    val result = repository.recommendations(
+                        prompt = query,
+                        location = location,
+                        locationLabel = if (location != null) "Shared location" else null,
+                        transport = filters.transport?.apiValue,
+                        maxResults = filters.maxResults,
+                    )
+                ) {
+                    is AiResult.Success -> _explore.update {
+                        it.copy(
+                            isSearching = false,
+                            result = result.data,
+                            error = null,
+                            failedQuery = null,
+                        )
+                    }
+                    is AiResult.Failure -> {
+                        val error = result.error
+                        if (error is AiError.Cancelled) {
+                            _explore.update {
+                                it.copy(isSearching = false, notice = "Search cancelled.")
+                            }
+                        } else {
+                            _explore.update {
+                                it.copy(isSearching = false, error = error, failedQuery = query)
+                            }
+                        }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                _explore.update { it.copy(isSearching = false) }
+            }
+        }
+    }
 
     init {
         refresh()
@@ -171,7 +250,6 @@ class PlannerViewModel(
                     is AiResult.Failure -> onFailure(result.error, prompt)
                 }
             } catch (e: CancellationException) {
-                // Cancellation is expected user intent; state was already updated by cancel().
                 throw e
             } finally {
                 _state.update { it.copy(isSending = false) }
@@ -264,4 +342,366 @@ internal fun GroundedAnswer.toMessage(id: Long): AiMessage = AiMessage(
     model = model,
     fallbackUsed = fallbackUsed,
 )
+
+// ============================================================== Smart Explore
+
+fun PlannerViewModel.setMode(mode: PlannerMode) {
+    _explore.update { it.copy(mode = mode, notice = null) }
+}
+
+fun PlannerViewModel.onExploreQueryChange(value: String) {
+    _explore.update { it.copy(query = value.take(PlannerViewModel.MAX_PROMPT_CHARS)) }
+}
+
+fun PlannerViewModel.onTransportFilterChange(mode: TravelMode?) {
+    _explore.update { it.copy(filters = it.filters.copy(transport = mode)) }
+}
+
+fun PlannerViewModel.onMaxResultsChange(count: Int) {
+    _explore.update { it.copy(filters = it.filters.copy(maxResults = count.coerceIn(1, 10))) }
+}
+
+fun PlannerViewModel.dismissExploreError() {
+    _explore.update { it.copy(error = null, failedQuery = null, notice = null) }
+}
+
+fun PlannerViewModel.clearExploreResults() {
+    _explore.update {
+        it.copy(query = "", result = null, error = null, failedQuery = null, isSearching = false)
+    }
+}
+
+fun PlannerViewModel.retrySearch() {
+    val query = _explore.value.failedQuery ?: return
+    _explore.update { it.copy(error = null, failedQuery = null) }
+    dispatchExplore(query)
+}
+
+fun PlannerViewModel.cancelSearch() {
+    exploreJob?.cancel()
+    exploreJob = null
+    _explore.update { it.copy(isSearching = false, notice = "Search cancelled.") }
+}
+
+fun PlannerViewModel.addToTrip(place: PlaceRecommendation) {
+    // The draft is the active trip: generation keeps it in step with the plan, so an append
+    // here adds to what the user is already looking at rather than starting a second list.
+    val draft = _trip.value.draft
+    val updated = draft.add(place)
+    val notice = if (updated === draft) {
+        TripActions.capacityMessage(draft, place.placeId, place.displayTitle)
+    } else {
+        null
+    }
+    _explore.update { it.copy(draft = updated, notice = notice) }
+    _trip.update {
+        it.copy(
+            draft = updated,
+            isStale = it.hasItinerary && updated !== draft,
+            notice = notice,
+            localPreview = TripActions.preview(updated, it.itinerary),
+        )
+    }
+}
+
+fun PlannerViewModel.removeFromTrip(placeId: String) {
+    val updated = _explore.value.draft.remove(placeId)
+    _explore.update { it.copy(draft = updated, notice = null) }
+    _trip.update {
+        it.copy(
+            draft = updated,
+            isStale = it.hasItinerary,
+            notice = null,
+            localPreview = TripActions.preview(updated, it.itinerary),
+        )
+    }
+}
+
+fun PlannerViewModel.moveInTrip(placeId: String, offset: Int) {
+    val updated = _explore.value.draft.move(placeId, offset)
+    _explore.update { it.copy(draft = updated, notice = null) }
+    _trip.update {
+        it.copy(
+            draft = updated,
+            isStale = it.hasItinerary,
+            notice = null,
+            localPreview = TripActions.preview(updated, it.itinerary),
+        )
+    }
+}
+
+/**
+ * Clear the stops and the plan, keeping the travel settings.
+ *
+ * The plan is dropped with the stops on purpose: the draft and the plan are one collection,
+ * so keeping a nine-stop timeline after clearing the stops would recreate the exact
+ * inconsistency this release fixes. The caller confirms before this runs.
+ */
+fun PlannerViewModel.clearTrip() {
+    val cleared = _trip.value.draft.clear()
+    _explore.update { it.copy(draft = cleared, notice = "Trip cleared.") }
+    _trip.update {
+        it.copy(
+            draft = cleared,
+            itinerary = null,
+            isStale = false,
+            error = null,
+            notice = "Trip cleared.",
+            retry = null,
+            localPreview = null,
+        )
+    }
+}
+
+/**
+ * Start over: stops, plan, start point, departure time and time budget.
+ *
+ * Separate from [clearTrip] because it also drops the settings, which is what "new trip"
+ * means. The caller confirms before this runs.
+ */
+fun PlannerViewModel.newTrip() {
+    val reset = ItineraryDraft()
+    _explore.update { it.copy(draft = reset, notice = "New trip started.") }
+    _trip.update {
+        TripUiState(draft = reset, notice = "New trip started.")
+    }
+}
+
+// ================================================================= Trip surface
+
+fun PlannerViewModel.onTripPromptChange(value: String) {
+    _trip.update { it.copy(prompt = value.take(PlannerViewModel.MAX_PROMPT_CHARS)) }
+}
+
+/** Schedule-only: a stated time budget never changes geography. */
+fun PlannerViewModel.setAvailableMinutes(minutes: Int?) {
+    val updated = _trip.value.draft.withAvailableMinutes(minutes)
+    _explore.update { it.copy(draft = updated) }
+    _trip.update {
+        it.copy(draft = updated, localPreview = TripActions.preview(updated, it.itinerary))
+    }
+}
+
+fun PlannerViewModel.setOrigin(point: GeoPoint?, label: String? = null) {
+    val draft = _trip.value.draft
+    val updated = if (point == null) draft.clearOrigin() else draft.withOrigin(point, label)
+    _explore.update { it.copy(draft = updated) }
+    // Origin changes geography, so the route is stale.
+    _trip.update {
+        it.copy(
+            draft = updated,
+            isStale = it.hasItinerary,
+            localPreview = TripActions.preview(updated, it.itinerary),
+        )
+    }
+}
+
+fun PlannerViewModel.setTripTransport(mode: TravelMode) {
+    val draft = _trip.value.draft
+    val updated = draft.withTransport(mode)
+    _explore.update { it.copy(draft = updated) }
+    _trip.update {
+        it.copy(
+            draft = updated,
+            // A different mode means different leg durations, so the route is stale.
+            isStale = it.hasItinerary && mode != draft.transport,
+        )
+    }
+}
+
+/** Schedule-only: recomputes locally, never invalidates the route. */
+fun PlannerViewModel.setVisitMinutes(placeId: String, minutes: Int) {
+    val updated = _trip.value.draft.withVisitMinutes(placeId, minutes)
+    _explore.update { it.copy(draft = updated) }
+    _trip.update {
+        it.copy(
+            draft = updated,
+            // Not stale: visit length does not change geometry or leg durations.
+            localPreview = TripActions.preview(updated, it.itinerary),
+        )
+    }
+}
+
+/** Schedule-only: recomputes locally, never invalidates the route. */
+fun PlannerViewModel.setDepartureTime(value: String?) {
+    val updated = _trip.value.draft.withDepartureTime(value)
+    _explore.update { it.copy(draft = updated) }
+    _trip.update {
+        it.copy(draft = updated, localPreview = TripActions.preview(updated, it.itinerary))
+    }
+}
+
+/**
+ * Use the device fix as the trip origin.
+ *
+ * An explicit tap is the consent: the coordinate is stored only because the user asked for
+ * it, and it is never collected in the background.
+ */
+fun PlannerViewModel.useMyLocationAsTripOrigin() {
+    viewModelScope.launch {
+        val fix = try {
+            locationSource()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
+        if (fix == null) {
+            _trip.update { it.copy(notice = "No location fix is available yet.") }
+            return@launch
+        }
+        setOrigin(fix, "Your location")
+    }
+}
+
+fun PlannerViewModel.dismissTripNotice() {
+    _trip.update { it.copy(error = null, notice = null) }
+}
+
+fun PlannerViewModel.cancelTripGeneration() {
+    tripJob?.cancel()
+    tripJob = null
+    _trip.update {
+        it.copy(isGenerating = false, isRecalculating = false, notice = "Generation cancelled.")
+    }
+}
+
+/**
+ * Generate, then regenerate: one code path, because a second call that behaved the same
+ * would be a second set of guarantees to keep in sync. The stops the user chose are never
+ * replaced, and the previous itinerary stays on screen until a new one succeeds.
+ */
+fun PlannerViewModel.generateTrip() {
+    startTripRequest(_trip.value.prompt, recalculateOnly = false)
+}
+
+/** Refresh the route and schedule only. Spends no provider request and keeps the order. */
+fun PlannerViewModel.recalculateTripRoute() {
+    startTripRequest(_trip.value.prompt, recalculateOnly = true)
+}
+
+/** Repeat exactly the request that failed. */
+fun PlannerViewModel.retryTrip() {
+    val retry = _trip.value.retry ?: return
+    startTripRequest(retry.prompt, retry.recalculateOnly)
+}
+
+/**
+ * One request path for generation, regeneration and route refresh.
+ *
+ * The previous itinerary is never cleared here: it is replaced only after a response
+ * arrives, so a failure cannot destroy a valid plan.
+ */
+private fun PlannerViewModel.startTripRequest(prompt: String, recalculateOnly: Boolean) {
+    val current = _trip.value
+    if (current.busy) return
+    if (recalculateOnly && !current.hasItinerary) {
+        _trip.update { it.copy(notice = "Generate an itinerary before recalculating its route.") }
+        return
+    }
+    if (!recalculateOnly && current.draft.isEmpty && prompt.isBlank()) {
+        _trip.update {
+            it.copy(notice = "Describe your trip or add at least one destination first.")
+        }
+        return
+    }
+
+    // A half-typed departure time would make the whole request invalid, so an unparseable
+    // value is dropped and disclosed instead of being sent.
+    val departure = current.draft.departureTime
+        ?.takeIf { TripActions.parseClock(it) != null }
+    val notice = if (departure == null && current.draft.departureTime != null) {
+        "Departure time must be HH:MM, so it was not sent. Durations are still calculated."
+    } else {
+        null
+    }
+
+    _trip.update {
+        it.copy(
+            isGenerating = !recalculateOnly,
+            isRecalculating = recalculateOnly,
+            error = null,
+            notice = notice,
+            retry = null,
+        )
+    }
+    tripJob = viewModelScope.launch {
+        try {
+            // A stored origin exists only because the user set it ("Start here"), which is
+            // explicit consent. A fresh fix is used only when sharing is enabled.
+            val draft = _trip.value.draft
+            val origin = draft.origin ?: if (_state.value.shareLocation) {
+                runCatching { locationSource() }.getOrNull()
+            } else {
+                null
+            }
+            val result = repository.itinerary(
+                prompt = TripActions.promptFor(prompt),
+                origin = origin,
+                originLabel = draft.originLabel,
+                destinations = TripActions.destinationsFor(draft, _trip.value.itinerary),
+                departureTime = departure,
+                availableMinutes = draft.availableMinutes,
+                transport = draft.transport,
+                // Never replace what the user chose.
+                allowReplacement = false,
+                recalculateOnly = recalculateOnly,
+            )
+            when (result) {
+                is AiResult.Success -> {
+                    // The plan becomes the active trip. Without this the counter stayed at 0
+                    // while a nine-stop plan was on screen, and a later recalculation sent
+                    // only the stops the user had added by hand.
+                    val synced = TripActions.draftFrom(result.data, draft)
+                    _explore.update { it.copy(draft = synced) }
+                    _trip.update {
+                        it.copy(
+                            draft = synced,
+                            isGenerating = false,
+                            isRecalculating = false,
+                            itinerary = result.data,
+                            isStale = false,
+                            error = null,
+                            retry = null,
+                            notice = if (result.data.isEmpty) {
+                                "No itinerary could be built from those stops, so nothing was " +
+                                    "invented. Try a different request."
+                            } else {
+                                null
+                            },
+                            localPreview = TripActions.preview(synced, result.data),
+                        )
+                    }
+                }
+
+                is AiResult.Failure -> {
+                    val error = result.error
+                    if (error is AiError.Cancelled) {
+                        _trip.update {
+                            it.copy(
+                                isGenerating = false,
+                                isRecalculating = false,
+                                notice = "Generation cancelled.",
+                            )
+                        }
+                    } else {
+                        // Keep the previous itinerary: only the error is new.
+                        _trip.update {
+                            it.copy(
+                                isGenerating = false,
+                                isRecalculating = false,
+                                error = error,
+                                retry = TripRetry(prompt, recalculateOnly),
+                            )
+                        }
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } finally {
+            _trip.update { it.copy(isGenerating = false, isRecalculating = false) }
+        }
+    }
+}
 

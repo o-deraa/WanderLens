@@ -72,6 +72,69 @@
 - `GROQ_API_KEY` lives only in `backend/.env`. Keep `provider` and
   `fallback_used` in API responses so multi-provider processing stays disclosed.
 
+### Smart Explore (P5)
+- `VerifiedAttributes` and `InferredAttributes` must stay separate types. A reason,
+  confidence or match score is an AI opinion; address, categories and opening hours are
+  provider facts. Never render one as the other.
+- Never populate a field the provider did not return. `opening_hours`, price, rating,
+  accessibility and quietness stay `None` rather than being inferred from a name.
+- Recommendations may only reference place ids the provider returned this request. Drop
+  anything else instead of surfacing it.
+- `TravelIntent` keeps unstated constraints `None` and records every filled-in default in
+  `assumptions`. Never invent a budget, duration or preference from silence.
+- Gemini's response schema rejects `anyOf`. Structured extraction models that must work on
+  the primary provider cannot use `X | None`; use neutral sentinels and convert them back.
+- A content-free "default region" centre must be disclosed, and results derived from it are
+  at best `partial` grounding.
+- Open a Planner place on the map with `ExploreViewModel.focusExternalPlace`, never
+  `selectPlace`: the latter forces `PLACE_DETAILS`, which is the deferred P3 current-location
+  crash path.
+- `ItineraryDraft` caps at 10 waypoints **including the origin**. Mutations are pure and
+  return the same instance on a no-op so callers can detect rejection. The backend's
+  `destinations` list accepts 10 entries and a model validator rejects `origin + 10`.
+
+### Active trip (P5.7)
+- The draft **is** the trip. `TripActions.draftFrom` writes a generated plan back into the
+  draft; Trip and Discover read that one collection. Never keep a second list of stops.
+- `addToTrip` appends to the active trip. `TripActions.destinationsFor` sends every active
+  destination in draft order; a recalculation never reorders or removes a stop.
+- `withPlaces` de-dupes by `place_id`, and a duplicate add is refused with a reason.
+- `newTrip()` drops stops **and** settings; `clearTrip()` drops stops and the plan but keeps
+  the settings. Both sit behind confirm dialogs.
+
+### Time budget (P5.8)
+- A duration the user typed wins over the selected chip, and the override is disclosed in
+  `assumptions`. `explicit_minutes` only reads a number plus a unit or a fixed idiom;
+  vague words ("afternoon") stay unstated — never invent a number from them.
+- The waypoint ceiling is a ceiling, not a target. Ask for `available_minutes / 90` stops
+  (default 4), over-fetch by one, and drop trailing **unpinned** stops only.
+- Every number in the Trip UI comes from `TripUiState.summary`. `fitsBudget` requires a
+  stated budget, complete routing, no backend time conflict and the arithmetic.
+- A transport mode the client sends is the user's choice: never report it as
+  "default: user gave no preference".
+
+### Itinerary and route (P5.4–P5.6)
+- The model may only contribute a title, a summary, an activity per stop and a suggested
+  visit length. Every coordinate, leg duration, clock time, total and distance is computed
+  server-side from provider routing.
+- Only provider-backed place ids may become destinations. A destination the client supplied
+  without provider verification is `origin=claimed`, downgrades grounding and is disclosed.
+- User-picked stops keep the user's order unless `allow_replacement` is explicitly true.
+  Regeneration never rewrites the draft; the previous plan stays on screen until a new one
+  succeeds.
+- `legs` holds stop-to-stop legs only. The origin hop is reported separately in
+  `origin_leg`, because the app recomputes the schedule locally and would otherwise lose it.
+  `totals.leg_count` matches `legs`; `unroutable_legs` also counts the origin hop.
+- `recalculate_only=true` refreshes the route and schedule with **no** model call and
+  reports `provider=""`. Use it for "Recalculate route".
+- Visit-length and departure-time edits are schedule-only: recompute locally
+  (`TripActions.preview`) and never mark the route stale. Adding, removing, reordering,
+  changing the origin or changing the travel mode does invalidate geometry and totals.
+- MultiLineString geometry is kept as separate segments end to end. Never join segments to
+  make one line.
+- Show a trip route on the map with `ExploreViewModel.showItinerary`, never `selectPlace`.
+- A missing duration stays `null`. Never render `0`, and never divide a total across legs.
+
 ### Android AI client (P4.7)
 - The app reaches the backend only through `AiRepository`; it never calls a provider
   directly and never stores a Gemini/Groq key. Provider selection is backend-owned.
