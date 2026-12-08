@@ -21,6 +21,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.deradoesstuff.wanderlens.core.common.UiState
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.Heading
+import com.deradoesstuff.wanderlens.domain.model.Place
 import com.deradoesstuff.wanderlens.domain.model.Route
 import com.deradoesstuff.wanderlens.domain.model.UserLocation
 import kotlin.math.abs
@@ -58,9 +59,12 @@ private const val HEADING_SOURCE_ID = "wanderlens-user-heading"
 private const val HEADING_LAYER_ID = "wanderlens-user-heading-cone"
 private const val ROUTE_SOURCE_ID = "wanderlens-route"
 private const val ROUTE_LAYER_ID = "wanderlens-route-line"
+private const val POI_SOURCE_ID = "wanderlens-poi"
+private const val POI_LAYER_ID = "wanderlens-poi-dots"
 
 private const val SELECTION_COLOR = "#23634F"
 private const val SELECTION_STROKE_COLOR = "#FFFFFFFF"
+private const val POI_COLOR = "#E53935"
 
 /** Standard "you are here" blue, deliberately distinct from the green selection pin. */
 private const val USER_COLOR = "#1E88E5"
@@ -92,6 +96,7 @@ fun WanderLensMap(
     /** Device orientation; drawn as a cone attached to the user dot, never the GPS bearing. */
     heading: Heading?,
     route: Route? = null,
+    nearbyPlaces: List<Place> = emptyList(),
     onCameraIdle: (MapCameraState) -> Unit,
     onMapTap: (GeoPoint) -> Unit,
     onUserMapInteraction: () -> Unit,
@@ -303,6 +308,13 @@ fun WanderLensMap(
         routeSource.setGeoJson(route.toFeatureCollection())
     }
 
+    // Keep POI markers in sync with [nearbyPlaces].
+    LaunchedEffect(nearbyPlaces, style) {
+        val loadedStyle = style ?: return@LaunchedEffect
+        val poiSource = loadedStyle.getSourceAs<GeoJsonSource>(POI_SOURCE_ID) ?: return@LaunchedEffect
+        poiSource.setGeoJson(nearbyPlaces.toPoiFeatureCollection())
+    }
+
     AndroidView(factory = { mapView }, modifier = modifier)
 }
 
@@ -360,17 +372,26 @@ private class MapMemoryCallbacks(private val mapView: MapView) : ComponentCallba
  */
 private fun addOverlayLayers(loadedStyle: Style) {
     loadedStyle.addSource(GeoJsonSource(ROUTE_SOURCE_ID))
+    loadedStyle.addSource(GeoJsonSource(POI_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(ACCURACY_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(HEADING_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(USER_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(SELECTION_SOURCE_ID))
-    // Bottom to top: route line, accuracy area, heading cone, user dot, selection pin.
+    // Bottom to top: route line, POI dots, accuracy area, heading cone, user dot, selection pin.
     loadedStyle.addLayer(
         org.maplibre.android.style.layers.LineLayer(ROUTE_LAYER_ID, ROUTE_SOURCE_ID).withProperties(
             PropertyFactory.lineColor(USER_COLOR),
             PropertyFactory.lineWidth(5f),
             PropertyFactory.lineCap(org.maplibre.android.style.layers.Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(org.maplibre.android.style.layers.Property.LINE_JOIN_ROUND),
+        ),
+    )
+    loadedStyle.addLayer(
+        CircleLayer(POI_LAYER_ID, POI_SOURCE_ID).withProperties(
+            PropertyFactory.circleColor(POI_COLOR),
+            PropertyFactory.circleRadius(6f),
+            PropertyFactory.circleStrokeColor(SELECTION_STROKE_COLOR),
+            PropertyFactory.circleStrokeWidth(2f),
         ),
     )
     loadedStyle.addLayer(
@@ -429,6 +450,14 @@ private fun Route?.toFeatureCollection(): FeatureCollection {
     return FeatureCollection.fromFeatures(
         listOf(Feature.fromGeometry(org.maplibre.geojson.LineString.fromLngLats(points))),
     )
+}
+
+private fun List<Place>.toPoiFeatureCollection(): FeatureCollection {
+    if (isEmpty()) return EMPTY_FEATURES
+    val features = map { place ->
+        Feature.fromGeometry(Point.fromLngLat(place.point.longitude, place.point.latitude))
+    }
+    return FeatureCollection.fromFeatures(features)
 }
 
 private fun GeoPoint?.toFeatureCollection(): FeatureCollection =

@@ -10,6 +10,7 @@ import com.deradoesstuff.wanderlens.domain.model.RouteWaypoint
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.repository.RoutingRepository
 import java.io.IOException
+import kotlinx.coroutines.delay
 import kotlinx.serialization.SerializationException
 import retrofit2.HttpException
 
@@ -44,11 +45,13 @@ class GeoapifyRoutingRepository(
         val waypointsParam = waypoints.joinToString("|") { "${it.point.latitude},${it.point.longitude}" }
 
         return try {
-            val response = api.routing(
-                waypoints = waypointsParam,
-                mode = mode.apiValue,
-                apiKey = apiKey,
-            )
+            val response = executeWithRetry {
+                api.routing(
+                    waypoints = waypointsParam,
+                    mode = mode.apiValue,
+                    apiKey = apiKey,
+                )
+            }
             quotaTracker.recordUsage(credits = 1)
             val route = response.toRouteOrNull(waypoints, mode)
                 ?: return GeocodingResult.Error(GeocodingError.Unknown("No route found between the specified waypoints."))
@@ -62,6 +65,34 @@ class GeoapifyRoutingRepository(
         } catch (e: Exception) {
             GeocodingResult.Error(GeocodingError.Unknown(e.message ?: "Unexpected error"))
         }
+    }
+
+    private suspend fun <T> executeWithRetry(
+        maxAttempts: Int = 2,
+        block: suspend () -> T,
+    ): T {
+        var lastError: Throwable? = null
+        for (attempt in 1..maxAttempts) {
+            try {
+                return block()
+            } catch (e: HttpException) {
+                lastError = e
+                if (e.code() in listOf(502, 503, 504) && attempt < maxAttempts) {
+                    val retryAfterSeconds = e.response()?.headers()?.get("Retry-After")?.toLongOrNull() ?: (attempt * 1L)
+                    delay((retryAfterSeconds * 1000L).coerceAtMost(3000L))
+                } else {
+                    throw e
+                }
+            } catch (e: IOException) {
+                lastError = e
+                if (attempt < maxAttempts) {
+                    delay(attempt * 500L)
+                } else {
+                    throw e
+                }
+            }
+        }
+        throw lastError ?: IOException("Request failed after retries")
     }
 
     private fun handleHttpException(e: HttpException): GeocodingResult.Error = when (e.code()) {

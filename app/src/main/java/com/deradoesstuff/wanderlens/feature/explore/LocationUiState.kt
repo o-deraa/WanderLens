@@ -20,8 +20,8 @@ data class LocationUiState(
     val message: String? = null,
 ) {
 
-    /** The fix that may be drawn as "you are here". A stale fix is retained but never used as current. */
-    val activeFix: UserLocation? get() = fix?.takeIf { !isStale }
+    /** The fix that may be drawn as "you are here". A stale fix or disabled service is never used as current. */
+    val activeFix: UserLocation? get() = fix?.takeIf { !isStale && availability == LocationAvailability.Available }
 
     /** Locate Me requires permission *and* a real, non-stale fix — never the fallback region. */
     val canLocate: Boolean get() = permission.canTrack && activeFix != null
@@ -29,6 +29,7 @@ data class LocationUiState(
     /** One-line status used by the Explore bottom panel. */
     fun summaryText(): String {
         if (!permission.canTrack) return "Location not shared · map stays fully usable"
+        if (availability is LocationAvailability.ServicesDisabled) return "Location services are off"
         val current = fix ?: return "Waiting for a location fix"
         return when {
             isStale -> "Last known position · ${current.accuracyLabel()}"

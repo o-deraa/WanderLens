@@ -14,6 +14,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -43,6 +45,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -164,10 +168,14 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
     val heading by vm.heading.collectAsStateWithLifecycle()
     val searchState by vm.searchState.collectAsStateWithLifecycle()
     val selectedPlace by vm.selectedPlace.collectAsStateWithLifecycle()
+    val selectedCategory by vm.selectedCategory.collectAsStateWithLifecycle()
+    val nearbyPlaces by vm.nearbyPlaces.collectAsStateWithLifecycle()
+    val nearbyRadiusMeters by vm.nearbyRadiusMeters.collectAsStateWithLifecycle()
     val route by vm.route.collectAsStateWithLifecycle()
     val travelMode by vm.travelMode.collectAsStateWithLifecycle()
     val waypoints by vm.waypoints.collectAsStateWithLifecycle()
     val routeState by vm.routeState.collectAsStateWithLifecycle()
+    val uiMode by vm.uiMode.collectAsStateWithLifecycle()
 
     var permission by remember { mutableStateOf<LocationPermissionState>(LocationPermissionState.Unknown) }
 
@@ -251,15 +259,22 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
                             if (sheetExpanded) sheetState.partialExpand() else sheetState.expand()
                         }
                     },
+                    uiMode = uiMode,
                     selectedPoint = selectedPoint,
                     selectedPlace = selectedPlace,
+                    selectedCategory = selectedCategory,
+                    nearbyPlaces = nearbyPlaces,
+                    nearbyRadiusMeters = nearbyRadiusMeters,
                     route = route,
                     travelMode = travelMode,
                     waypoints = waypoints,
                     routeState = routeState,
+                    canLocate = location.canLocate,
                     locationSummary = location.summaryText(),
                     headingSummary = heading.summaryText(),
                     onClearSelection = vm::clearSelectedPoint,
+                    onSelectPlace = vm::selectPlace,
+                    onSetNearbyRadius = vm::setNearbyRadius,
                     onSetTravelMode = vm::setTravelMode,
                     onAddStop = vm::addStop,
                     onRemoveWaypoint = vm::removeWaypoint,
@@ -267,6 +282,12 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
                     onMoveWaypointDown = vm::moveWaypointDown,
                     onCalculateRoute = vm::calculateRoute,
                     onClearRoute = vm::clearRoute,
+                    onOpenRoutePlanning = vm::openRoutePlanning,
+                    onEditRoute = vm::editRoute,
+                    onCloseMode = vm::closeMode,
+                    onSwapWaypoints = vm::swapOriginAndDestination,
+                    onSearchOrigin = { vm.setSearchTarget(SearchTarget.ORIGIN) },
+                    onUseMyLocationAsOrigin = vm::useMyLocationAsOrigin,
                     onPlanner = onPlanner,
                     onGuide = onGuide,
                     onResetRegion = vm::resetToFallbackRegion,
@@ -285,6 +306,7 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
                     styleUrl = styleUrl,
                     heading = heading.heading,
                     route = route,
+                    nearbyPlaces = nearbyPlaces,
                     onCameraIdle = vm::onMapCameraIdle,
                     onMapTap = vm::onMapTap,
                     onUserMapInteraction = vm::onMapUserInteraction,
@@ -312,6 +334,12 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
                         )
                         ProfileButton(onClick = onProfile, modifier = Modifier.padding(start = 8.dp))
                     }
+
+                    CategoryChipsRow(
+                        selectedCategory = selectedCategory,
+                        onSelectCategory = vm::selectCategory,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
 
                     location.banner()?.let { banner ->
                         LocationBannerCard(
@@ -386,6 +414,34 @@ fun ExploreScreen(onPlanner: () -> Unit, onGuide: () -> Unit, onProfile: () -> U
                     else -> Unit
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CategoryChipsRow(
+    selectedCategory: com.deradoesstuff.wanderlens.domain.model.PlaceCategory?,
+    onSelectCategory: (com.deradoesstuff.wanderlens.domain.model.PlaceCategory) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    androidx.compose.foundation.lazy.LazyRow(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(com.deradoesstuff.wanderlens.domain.model.PlaceCategory.entries.size) { index ->
+            val category = com.deradoesstuff.wanderlens.domain.model.PlaceCategory.entries[index]
+            val isSelected = selectedCategory == category
+            FilterChip(
+                selected = isSelected,
+                onClick = { onSelectCategory(category) },
+                label = { Text(category.label, maxLines = 1) },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    labelColor = MaterialTheme.colorScheme.onSurface,
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+            )
         }
     }
 }
@@ -840,15 +896,22 @@ private fun AttributionChip(
 private fun ExploreSheet(
     expanded: Boolean,
     onToggle: () -> Unit,
+    uiMode: ExploreUiMode,
     selectedPoint: GeoPoint?,
     selectedPlace: com.deradoesstuff.wanderlens.domain.model.Place?,
+    selectedCategory: com.deradoesstuff.wanderlens.domain.model.PlaceCategory?,
+    nearbyPlaces: List<com.deradoesstuff.wanderlens.domain.model.Place>,
+    nearbyRadiusMeters: Double,
     route: com.deradoesstuff.wanderlens.domain.model.Route?,
     travelMode: com.deradoesstuff.wanderlens.domain.model.TravelMode,
     waypoints: List<com.deradoesstuff.wanderlens.domain.model.RouteWaypoint>,
     routeState: UiState<com.deradoesstuff.wanderlens.domain.model.Route>,
+    canLocate: Boolean,
     locationSummary: String,
     headingSummary: String,
     onClearSelection: () -> Unit,
+    onSelectPlace: (com.deradoesstuff.wanderlens.domain.model.Place) -> Unit,
+    onSetNearbyRadius: (Double) -> Unit,
     onSetTravelMode: (com.deradoesstuff.wanderlens.domain.model.TravelMode) -> Unit,
     onAddStop: () -> Unit,
     onRemoveWaypoint: (Int) -> Unit,
@@ -856,6 +919,12 @@ private fun ExploreSheet(
     onMoveWaypointDown: (Int) -> Unit,
     onCalculateRoute: () -> Unit,
     onClearRoute: () -> Unit,
+    onOpenRoutePlanning: () -> Unit,
+    onEditRoute: () -> Unit,
+    onCloseMode: () -> Unit,
+    onSwapWaypoints: () -> Unit,
+    onSearchOrigin: () -> Unit,
+    onUseMyLocationAsOrigin: () -> Unit,
     onPlanner: () -> Unit,
     onGuide: () -> Unit,
     onResetRegion: () -> Unit,
@@ -900,6 +969,8 @@ private fun ExploreSheet(
                 )
                 Text(
                     text = when {
+                        uiMode == ExploreUiMode.ROUTE_PLANNING -> "Route Planning (${waypoints.size} waypoints)"
+                        uiMode == ExploreUiMode.ROUTE_PREVIEW -> "Route Preview: ${route?.totalDistanceLabel ?: ""}"
                         selectedPlace != null -> selectedPlace.displayTitle
                         selectedPoint != null -> "Selected coordinate"
                         else -> "Tap map or search places"
@@ -919,55 +990,140 @@ private fun ExploreSheet(
         }
 
         AnimatedVisibility(visible = expanded) {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+            ) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                SheetContent(
-                    selectedPoint = selectedPoint,
-                    selectedPlace = selectedPlace,
-                    route = route,
-                    travelMode = travelMode,
-                    waypoints = waypoints,
-                    routeState = routeState,
-                    headingSummary = headingSummary,
-                    onClearSelection = onClearSelection,
-                    onSetTravelMode = onSetTravelMode,
-                    onAddStop = onAddStop,
-                    onRemoveWaypoint = onRemoveWaypoint,
-                    onMoveWaypointUp = onMoveWaypointUp,
-                    onMoveWaypointDown = onMoveWaypointDown,
-                    onCalculateRoute = onCalculateRoute,
-                    onClearRoute = onClearRoute,
-                    onPlanner = onPlanner,
-                    onGuide = onGuide,
-                    onResetRegion = onResetRegion,
-                )
+
+                // Single bounded scrolling owner for the sheet body.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    when (uiMode) {
+                        ExploreUiMode.EXPLORE, ExploreUiMode.SEARCH -> {
+                            ExploreDefaultContent(
+                                selectedPoint = selectedPoint,
+                                selectedPlace = selectedPlace,
+                                headingSummary = headingSummary,
+                                onClearSelection = onClearSelection,
+                                onPlanner = onPlanner,
+                                onGuide = onGuide,
+                                onResetRegion = onResetRegion,
+                            )
+                        }
+                        ExploreUiMode.NEARBY_DISCOVERY -> {
+                            NearbyDiscoveryContent(
+                                selectedCategory = selectedCategory,
+                                nearbyPlaces = nearbyPlaces,
+                                nearbyRadiusMeters = nearbyRadiusMeters,
+                                onSetNearbyRadius = onSetNearbyRadius,
+                                onSelectPlace = onSelectPlace,
+                                onCloseMode = onCloseMode,
+                            )
+                        }
+                        ExploreUiMode.PLACE_DETAILS -> {
+                            PlaceDetailsContent(
+                                selectedPlace = selectedPlace,
+                                selectedPoint = selectedPoint,
+                                headingSummary = headingSummary,
+                                onClearSelection = onClearSelection,
+                                onResetRegion = onResetRegion,
+                            )
+                        }
+                        ExploreUiMode.ROUTE_PLANNING -> {
+                            DirectionsPlannerContent(
+                                waypoints = waypoints,
+                                travelMode = travelMode,
+                                routeState = routeState,
+                                canLocate = canLocate,
+                                onSetTravelMode = onSetTravelMode,
+                                onSwapWaypoints = onSwapWaypoints,
+                                onAddStop = onAddStop,
+                                onRemoveWaypoint = onRemoveWaypoint,
+                                onMoveWaypointUp = onMoveWaypointUp,
+                                onMoveWaypointDown = onMoveWaypointDown,
+                                onSearchOrigin = onSearchOrigin,
+                                onUseMyLocationAsOrigin = onUseMyLocationAsOrigin,
+                                onCloseMode = onCloseMode,
+                            )
+                        }
+                        ExploreUiMode.ROUTE_PREVIEW -> {
+                            RoutePreviewContent(
+                                route = route,
+                                headingSummary = headingSummary,
+                                onCloseMode = onCloseMode,
+                                onResetRegion = onResetRegion,
+                            )
+                        }
+                    }
+                }
+
+                // Sticky action footer: primary actions are never scrolled away.
+                val footer: (@Composable () -> Unit)? = when (uiMode) {
+                    ExploreUiMode.PLACE_DETAILS -> if (selectedPoint != null || selectedPlace != null) {
+                        {
+                            Button(onClick = onOpenRoutePlanning, modifier = Modifier.fillMaxWidth()) {
+                                Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(20.dp))
+                                Text(" Get Directions", modifier = Modifier.padding(start = 6.dp))
+                            }
+                        }
+                    } else {
+                        null
+                    }
+                    ExploreUiMode.ROUTE_PLANNING -> {
+                        {
+                            Button(onClick = onCalculateRoute, modifier = Modifier.fillMaxWidth()) {
+                                Text("Calculate Route")
+                            }
+                        }
+                    }
+                    ExploreUiMode.ROUTE_PREVIEW -> {
+                        {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(onClick = onEditRoute, modifier = Modifier.weight(1f)) {
+                                    Text("Edit Route")
+                                }
+                                Button(onClick = onClearRoute, modifier = Modifier.weight(1f)) {
+                                    Text("Clear Route")
+                                }
+                            }
+                        }
+                    }
+                    else -> null
+                }
+                if (footer != null) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp)) { footer() }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SheetContent(
+private fun ExploreDefaultContent(
     selectedPoint: GeoPoint?,
     selectedPlace: com.deradoesstuff.wanderlens.domain.model.Place?,
-    route: com.deradoesstuff.wanderlens.domain.model.Route?,
-    travelMode: com.deradoesstuff.wanderlens.domain.model.TravelMode,
-    waypoints: List<com.deradoesstuff.wanderlens.domain.model.RouteWaypoint>,
-    routeState: UiState<com.deradoesstuff.wanderlens.domain.model.Route>,
     headingSummary: String,
     onClearSelection: () -> Unit,
-    onSetTravelMode: (com.deradoesstuff.wanderlens.domain.model.TravelMode) -> Unit,
-    onAddStop: () -> Unit,
-    onRemoveWaypoint: (Int) -> Unit,
-    onMoveWaypointUp: (Int) -> Unit,
-    onMoveWaypointDown: (Int) -> Unit,
-    onCalculateRoute: () -> Unit,
-    onClearRoute: () -> Unit,
     onPlanner: () -> Unit,
     onGuide: () -> Unit,
     onResetRegion: () -> Unit,
 ) {
-    Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(
+        Modifier
+            .padding(top = 10.dp, bottom = 24.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         if (selectedPoint == null && selectedPlace == null) {
             Text(
                 text = "Tap anywhere on the map or search to discover places and coordinates.",
@@ -980,177 +1136,6 @@ private fun SheetContent(
                 }
                 OutlinedButton(onClick = onGuide, modifier = Modifier.weight(1f)) {
                     Text("Tour Guide")
-                }
-            }
-        } else {
-            val place = selectedPlace
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    if (place != null) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = place.displayTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(4.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                            ) {
-                                Text(
-                                    text = place.category.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
-                        Text(
-                            text = place.formattedAddress,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    } else {
-                        Text("Selected coordinate", style = MaterialTheme.typography.labelMedium)
-                        Text(
-                            text = selectedPoint?.toDisplayString().orEmpty(),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                    }
-                }
-                TextButton(onClick = onClearSelection) {
-                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text("Clear", modifier = Modifier.padding(start = 4.dp))
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                com.deradoesstuff.wanderlens.domain.model.TravelMode.entries.forEach { mode ->
-                    val selected = travelMode == mode
-                    OutlinedButton(
-                        onClick = { onSetTravelMode(mode) },
-                        modifier = Modifier.weight(1f),
-                        colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                        ),
-                    ) {
-                        Text(
-                            text = mode.label,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-
-            // Waypoints management list
-            if (waypoints.isNotEmpty()) {
-                Text("Route Waypoints (${waypoints.size}/10):", style = MaterialTheme.typography.labelMedium)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    waypoints.forEachIndexed { index, wp ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = "${index + 1}.",
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.width(20.dp),
-                            )
-                            Text(
-                                text = wp.label,
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-                            )
-                            if (index > 0 && index < waypoints.size - 1) {
-                                TextButton(onClick = { onMoveWaypointUp(index) }, modifier = Modifier.size(32.dp)) {
-                                    Text("↑")
-                                }
-                                TextButton(onClick = { onMoveWaypointDown(index) }, modifier = Modifier.size(32.dp)) {
-                                    Text("↓")
-                                }
-                                TextButton(onClick = { onRemoveWaypoint(index) }, modifier = Modifier.size(32.dp)) {
-                                    Text("✕")
-                                }
-                            }
-                        }
-                    }
-                }
-                if (waypoints.size < 10) {
-                    TextButton(onClick = onAddStop, modifier = Modifier.fillMaxWidth()) {
-                        Text("+ Add Intermediate Stop")
-                    }
-                }
-            }
-
-            if (route != null) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column {
-                            Text(
-                                text = "Route: ${route.totalDistanceLabel} · ${route.totalDurationLabel}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            Text(
-                                text = "Mode: ${route.travelMode.label} · ${route.waypoints.size} waypoints",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
-                            )
-                        }
-                        TextButton(onClick = onClearRoute) {
-                            Text("Clear Route")
-                        }
-                    }
-                }
-            } else {
-                when (routeState) {
-                    is UiState.Loading -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Text(" Calculating route...", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(start = 8.dp))
-                        }
-                    }
-
-                    is UiState.Error -> {
-                        Text(
-                            text = routeState.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-
-                    else -> Unit
-                }
-
-                Button(
-                    onClick = onCalculateRoute,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Get Directions")
                 }
             }
         }
@@ -1197,7 +1182,7 @@ private fun LocationBannerCard(
 }
 
 @Composable
-private fun MapControlButton(
+internal fun MapControlButton(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1273,7 +1258,7 @@ private fun MapStatusOverlay(
  * Minimal stacked-layers glyph. Drawn locally instead of pulling in `material-icons-extended`,
  * which would add several megabytes for a single icon.
  */
-private val LayersIcon: ImageVector by lazy {
+internal val LayersIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "WanderLensLayers",
         defaultWidth = 24.dp,
@@ -1306,7 +1291,7 @@ private val LayersIcon: ImageVector by lazy {
 }
 
 /** Navigation arrow for the heading-follow toggle. Drawn locally, like [LayersIcon]. */
-private val HeadingFollowIcon: ImageVector by lazy {
+internal val HeadingFollowIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "WanderLensHeadingFollow",
         defaultWidth = 24.dp,

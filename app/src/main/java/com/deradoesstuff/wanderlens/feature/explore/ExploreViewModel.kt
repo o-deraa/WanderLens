@@ -24,6 +24,7 @@ import com.deradoesstuff.wanderlens.domain.model.GeocodingResult
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.Heading
 import com.deradoesstuff.wanderlens.domain.model.Place
+import com.deradoesstuff.wanderlens.domain.model.PlaceCategory
 import com.deradoesstuff.wanderlens.domain.model.Route
 import com.deradoesstuff.wanderlens.domain.model.RouteWaypoint
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
@@ -86,6 +87,98 @@ class ExploreViewModel(
     private val _routeState = MutableStateFlow<UiState<Route>>(UiState.Success(Route(emptyList(), 0.0, 0.0, emptyList(), emptyList(), TravelMode.DRIVE)))
     val routeState: StateFlow<UiState<Route>> = _routeState.asStateFlow()
 
+    private val _nearbyPlaces = MutableStateFlow<List<Place>>(emptyList())
+    val nearbyPlaces: StateFlow<List<Place>> = _nearbyPlaces.asStateFlow()
+
+    private val _selectedCategory = MutableStateFlow<PlaceCategory?>(null)
+    val selectedCategory: StateFlow<PlaceCategory?> = _selectedCategory.asStateFlow()
+
+    private val _nearbyRadiusMeters = MutableStateFlow(2000.0)
+    val nearbyRadiusMeters: StateFlow<Double> = _nearbyRadiusMeters.asStateFlow()
+
+    private val _nearbyState = MutableStateFlow<UiState<List<Place>>>(UiState.Success(emptyList()))
+    val nearbyState: StateFlow<UiState<List<Place>>> = _nearbyState.asStateFlow()
+
+    private val _uiMode = MutableStateFlow(ExploreUiMode.EXPLORE)
+    val uiMode: StateFlow<ExploreUiMode> = _uiMode.asStateFlow()
+
+    private val _searchTarget = MutableStateFlow(SearchTarget.GENERAL)
+    val searchTarget: StateFlow<SearchTarget> = _searchTarget.asStateFlow()
+
+    fun setSearchTarget(target: SearchTarget) {
+        _searchTarget.value = target
+        _uiMode.value = ExploreUiMode.SEARCH
+    }
+
+    fun handleSearchResultSelection(place: Place) {
+        programmaticQueryChange = true
+        searchJob?.cancel()
+        _searchState.value = SearchUiState.Idle
+        _query.value = ""
+
+        when (_searchTarget.value) {
+            SearchTarget.GENERAL -> {
+                selectPlace(place)
+            }
+            SearchTarget.ORIGIN -> {
+                setOrigin(place.point, place.name)
+                _uiMode.value = ExploreUiMode.ROUTE_PLANNING
+            }
+            SearchTarget.DESTINATION -> {
+                setDestination(place.point, place.name)
+                _uiMode.value = ExploreUiMode.ROUTE_PLANNING
+            }
+            SearchTarget.STOP -> {
+                addWaypoint(RouteWaypoint(place.point, place.name))
+                _uiMode.value = ExploreUiMode.ROUTE_PLANNING
+            }
+        }
+        _searchTarget.value = SearchTarget.GENERAL
+    }
+
+    fun useMyLocationAsOrigin() {
+        val fix = _location.value.activeFix
+        if (fix != null) {
+            setOrigin(fix.point, "Your Location")
+            _uiMode.value = ExploreUiMode.ROUTE_PLANNING
+        }
+    }
+
+    fun openRoutePlanning() {
+        _uiMode.value = ExploreUiMode.ROUTE_PLANNING
+        if (_waypoints.value.size < 2) {
+            val originPoint = _location.value.activeFix?.point ?: FallbackRegion.SURABAYA
+            val originLabel = if (_location.value.activeFix != null) "Your Location" else "Surabaya (Default)"
+            val destPoint = _selectedPoint.value ?: FallbackRegion.SURABAYA
+            val destLabel = _selectedPlace.value?.name ?: "Destination"
+            _waypoints.value = listOf(
+                RouteWaypoint(originPoint, originLabel),
+                RouteWaypoint(destPoint, destLabel),
+            )
+        }
+    }
+
+    fun editRoute() {
+        _uiMode.value = ExploreUiMode.ROUTE_PLANNING
+    }
+
+    fun closeMode() {
+        _uiMode.value = ExploreUiMode.EXPLORE
+        _selectedPlace.value = null
+        _selectedPoint.value = null
+    }
+
+    fun swapOriginAndDestination() {
+        val current = _waypoints.value.toMutableList()
+        if (current.size >= 2) {
+            val first = current[0]
+            current[0] = current[current.size - 1]
+            current[current.size - 1] = first
+            _waypoints.value = current
+            _route.value = null
+        }
+    }
+
     /** Viewport shown by the map. Starts at the fallback region, never at a "user" position. */
     private val _camera = MutableStateFlow(MapCameraState.DEFAULT)
     val camera: StateFlow<MapCameraState> = _camera.asStateFlow()
@@ -123,6 +216,7 @@ class ExploreViewModel(
     private var searchJob: Job? = null
     private var reverseGeocodeJob: Job? = null
     private var routingJob: Job? = null
+    private var nearbyJob: Job? = null
     private var screenActive = false
     private var programmaticQueryChange = false
 
@@ -227,11 +321,91 @@ class ExploreViewModel(
         _selectedPlace.value = place
         _selectedPoint.value = place.point
         _camera.value = _camera.value.centeredOn(place.point, FOLLOW_ZOOM)
+        _uiMode.value = ExploreUiMode.PLACE_DETAILS
         val originPoint = _location.value.activeFix?.point ?: FallbackRegion.SURABAYA
+        val originLabel = if (_location.value.activeFix != null) "Your Location" else "Surabaya (Default)"
         _waypoints.value = listOf(
-            RouteWaypoint(originPoint, "Your Location"),
+            RouteWaypoint(originPoint, originLabel),
             RouteWaypoint(place.point, place.name),
         )
+        _route.value = null
+    }
+
+    fun selectCategory(category: PlaceCategory) {
+        if (_selectedCategory.value == category) {
+            _selectedCategory.value = null
+            _nearbyPlaces.value = emptyList()
+            _nearbyState.value = UiState.Success(emptyList())
+            _uiMode.value = ExploreUiMode.EXPLORE
+        } else {
+            _selectedCategory.value = category
+            _uiMode.value = ExploreUiMode.NEARBY_DISCOVERY
+            searchNearby(category = category, radiusMeters = _nearbyRadiusMeters.value)
+        }
+    }
+
+    fun setNearbyRadius(radiusMeters: Double) {
+        _nearbyRadiusMeters.value = radiusMeters
+        _selectedCategory.value?.let { category ->
+            searchNearby(category = category, radiusMeters = radiusMeters)
+        }
+    }
+
+    fun searchNearby(
+        category: PlaceCategory? = _selectedCategory.value,
+        radiusMeters: Double = _nearbyRadiusMeters.value,
+    ) {
+        val repo = placeRepository ?: return
+        val cat = category ?: PlaceCategory.TOURISM
+        val center = _camera.value.target
+
+        nearbyJob?.cancel()
+        _nearbyState.value = UiState.Loading
+
+        nearbyJob = viewModelScope.launch {
+            val categoriesParam = listOf(cat.geoapifyCategory)
+            when (val result = repo.searchNearby(categories = categoriesParam, center = center, radiusMeters = radiusMeters)) {
+                is GeocodingResult.Success -> {
+                    _nearbyPlaces.value = result.data
+                    _nearbyState.value = UiState.Success(result.data)
+                }
+                is GeocodingResult.Error -> {
+                    _nearbyState.value = UiState.Error(result.error.userFacingMessage())
+                }
+            }
+        }
+    }
+
+    fun clearNearbyPlaces() {
+        _selectedCategory.value = null
+        _nearbyPlaces.value = emptyList()
+        _nearbyState.value = UiState.Success(emptyList())
+    }
+
+    fun setOrigin(point: GeoPoint, label: String = "Origin") {
+        val current = _waypoints.value.toMutableList()
+        val originWp = RouteWaypoint(point, label)
+        if (current.isEmpty()) {
+            _waypoints.value = listOf(originWp)
+        } else {
+            current[0] = originWp
+            _waypoints.value = current
+        }
+        _route.value = null
+    }
+
+    fun setDestination(point: GeoPoint, label: String = "Destination") {
+        val current = _waypoints.value.toMutableList()
+        val destWp = RouteWaypoint(point, label)
+        if (current.isEmpty()) {
+            val originPoint = _location.value.activeFix?.point ?: FallbackRegion.SURABAYA
+            _waypoints.value = listOf(RouteWaypoint(originPoint, "Your Location"), destWp)
+        } else if (current.size == 1) {
+            _waypoints.value = listOf(current[0], destWp)
+        } else {
+            current[current.size - 1] = destWp
+            _waypoints.value = current
+        }
         _route.value = null
     }
 
@@ -335,6 +509,7 @@ class ExploreViewModel(
                     val r = result.data
                     _route.value = r
                     _routeState.value = UiState.Success(r)
+                    _uiMode.value = ExploreUiMode.ROUTE_PREVIEW
                     if (r.geometry.isNotEmpty()) {
                         val minLat = r.geometry.minOf { it.latitude }
                         val maxLat = r.geometry.maxOf { it.latitude }

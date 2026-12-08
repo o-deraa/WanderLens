@@ -3,14 +3,17 @@ package com.deradoesstuff.wanderlens.domain.model
 /**
  * Standard POI and search categories used in WanderLens.
  *
- * Provider-independent: maps to/from Geoapify categories (`catering`, `tourism`, `accommodation`,
- * `commercial`, `entertainment`, etc.).
+ * Provider-independent: maps to/from Geoapify categories.
  */
 enum class PlaceCategory(val label: String, val geoapifyCategory: String) {
-    TOURISM("Attraction", "tourism"),
     CATERING("Food & Drink", "catering"),
-    ACCOMMODATION("Stay", "accommodation"),
+    CAFES("Cafés", "catering.cafe"),
+    TOURISM("Attractions", "tourism"),
+    ACCOMMODATION("Hotels", "accommodation"),
+    PARKS("Parks", "leisure.park"),
     SHOPPING("Shopping", "commercial"),
+    TRANSPORT("Transport", "public_transport"),
+    HOSPITALS("Hospitals", "healthcare"),
     ENTERTAINMENT("Entertainment", "entertainment"),
     SERVICES("Services", "service"),
     OTHER("Place", "building");
