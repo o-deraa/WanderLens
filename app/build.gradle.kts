@@ -33,6 +33,14 @@ val maptilerApiKey = clientKey("MAPTILER_API_KEY")
 val geoapifyApiKey = clientKey("GEOAPIFY_API_KEY")
 
 /**
+ * Base URL of the local WanderLens AI backend. Optional: when blank, the app probes the standard
+ * emulator host (`10.0.2.2`) and then device loopback (`127.0.0.1`, for `adb reverse`).
+ *
+ * No AI provider credential is ever placed in the APK — the backend owns Gemini and Groq keys.
+ */
+val aiBackendBaseUrl = clientKey("AI_BACKEND_BASE_URL")
+
+/**
  * The key is resolved during configuration, so Gradle would not otherwise notice a change to
  * `local.properties`. Declaring it as an input keeps the generated `BuildConfig` in sync instead
  * of silently keeping a stale (empty) value.
@@ -52,6 +60,17 @@ android {
         versionName = "0.1.0"
         buildConfigField("String", "MAPTILER_API_KEY", escapedBuildConfigString(maptilerApiKey))
         buildConfigField("String", "GEOAPIFY_API_KEY", escapedBuildConfigString(geoapifyApiKey))
+        buildConfigField("String", "AI_BACKEND_BASE_URL", escapedBuildConfigString(aiBackendBaseUrl))
+    }
+    buildTypes {
+        debug {
+            // Local development backend over plain HTTP; debug-only network config allows loopback.
+            isMinifyEnabled = false
+        }
+        release {
+            // Release keeps cleartext blocked by the default network security config.
+            isMinifyEnabled = false
+        }
     }
     buildFeatures {
         compose = true

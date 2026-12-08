@@ -69,3 +69,65 @@ P3.1-P3.2 report: [P3.1-P3.2_GEOCODING_SEARCH_REPORT.md](P3.1-P3.2_GEOCODING_SEA
 P3.3-P3.4 report: [P3.3-P3.4_NEARBY_PLACE_DETAILS_REPORT.md](P3.3-P3.4_NEARBY_PLACE_DETAILS_REPORT.md).
 P3.5-P3.6 report: [P3.5-P3.6_ROUTING_REPORT.md](P3.5-P3.6_ROUTING_REPORT.md).
 P3 final verification report: [P3_FINAL_VERIFICATION_REPORT.md](P3_FINAL_VERIFICATION_REPORT.md).
+
+## Deferred technical debt carried out of P3
+- **P3 current-location place-details crash** — still reproducible; the project
+  owner explicitly approved proceeding to P4 without fixing it. P3 runtime
+  acceptance is therefore **not** recorded as fully passed. Investigate before
+  the P5 Smart Explore work touches place details.
+
+## Phase P4 — Backend & AI Foundation (P4.1–P4.6 IMPLEMENTED — AWAITING USER ACCEPTANCE)
+- [x] **P4.1 Backend foundation** — modular FastAPI app in `backend/`, env
+      configuration + `.env.example`, pinned dependencies, centralized request
+      validation and error envelope, secret-safe logging, Pytest foundation.
+- [x] **P4.2 Gemini integration** — official `google-genai` SDK, provider-independent
+      AI contract, async calls, configurable timeout/output-token limits, bounded
+      concurrency and request budget, missing-key/auth/quota/timeout/provider-error
+      handling, no paid fallback, no Search/Maps grounding, `POST /api/v1/ai/chat`.
+- [x] **P4.3 Structured AI output** — Pydantic request/response contracts, Gemini
+      structured output, server-side schema registry and validation, safe
+      malformed-output handling, model id + token-usage metadata, reusable
+      structured-generation service, multimodal contracts prepared (endpoint
+      deferred to P6).
+- [x] **P4.4 Geospatial tool integration** — async Geoapify client (HTTPX),
+      five allowlisted function-calling tools, Pydantic argument validation,
+      bounded orchestration (5 calls / 3 rounds), per-endpoint credit accounting
+      (500/day ceiling), graceful missing-credential handling.
+- [x] **P4.5 Conversation context** — bounded client-supplied history (10 turns),
+      explicit location sharing, preferences, known-place resolution by stable
+      place id, stateless per-request isolation.
+- [x] **P4.6 Prompt engineering & safety** — server-controlled templates, strict
+      tool allowlisting, structured validation, bounded input/output,
+      injection-resistant handling of provider metadata, no credential disclosure.
+- [x] **P4 Multi-provider fallback** — Groq `openai/gpt-oss-120b` adapter (text,
+      strict structured output, native function calling), capability-aware
+      `ProviderRouter` with one switch per request and one transient retry,
+      per-provider circuit breaker (3 failures / 300 s / single probe), SQLite
+      provider+model quota persistence, `provider`/`fallback_used` API metadata.
+      Live-verified: Groq text, structured output, grounded tool loop, and
+      automatic Gemini→Groq fallback. 248 backend tests pass.
+- [x] **Live Gemini text generation** — one successful real call on
+      `gemini-3.8-flash` ("Borobudur Temple", 13/4/184 tokens).
+- [x] **Live Geoapify verification** — reverse geocode, nearby places, routing and
+      place-details all verified live against the real API.
+- [ ] **Live Gemini structured-output / grounded tool-loop** — still blocked: the
+      free daily quota for `gemini-3.8-flash` remains exhausted. The Gemini
+      failure path is now covered by the Groq fallback, so this is no longer a
+      functional blocker, only an unverified success path.
+- [x] **P4.7 Android integration** — Retrofit/OkHttp/kotlinx.serialization client for the
+      backend, DTOs generated from the real OpenAPI schema, typed errors, cancellation,
+      configurable base URL with `10.0.2.2` / `adb reverse` auto-probe, and debug-only
+      cleartext. Credentials stay backend-only; provider selection is server-controlled.
+- [x] **P4.7 Planner AI assistant** — minimal grounded chat in the Planner tab: bounded
+      conversation, cancellation, new conversation, connectivity status, opt-in location
+      sharing, verified place cards with attribution, grounding/uncertainty chips, and
+      route cards. Model and provider names are hidden from the UI.
+- [x] **P4.8 Verification** — 250 backend tests, 200 Android unit tests, `assembleDebug`,
+      `lintDebug` (0 errors), plus live on-device end-to-end verification.
+
+P4 foundation report: [P4.1-P4.3_AI_FOUNDATION_REPORT.md](P4.1-P4.3_AI_FOUNDATION_REPORT.md).
+P4 orchestration report: [P4.4-P4.6_AI_ORCHESTRATION_REPORT.md](P4.4-P4.6_AI_ORCHESTRATION_REPORT.md).
+P4 multi-provider report: [P4_MULTI_PROVIDER_AI_REPORT.md](P4_MULTI_PROVIDER_AI_REPORT.md).
+P4 final verification: [P4_FINAL_VERIFICATION_REPORT.md](P4_FINAL_VERIFICATION_REPORT.md).
+
+

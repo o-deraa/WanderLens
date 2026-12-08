@@ -1,0 +1,10 @@
+# WanderLens AI backend — pinned runtime dependencies.
+# Install with: backend\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# Requires Python 3.12+ (developed against 3.12; verified locally on 3.13).
+fastapi==0.165.2
+uvicorn[standard]==0.56.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+google-genai==3.8.0
+# Fallback provider (Groq) — official SDK.
+groq==1.7.0

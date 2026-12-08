@@ -27,6 +27,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.deradoesstuff.wanderlens.core.designsystem.FeatureScreen
 import com.deradoesstuff.wanderlens.feature.explore.ExploreScreen
+import com.deradoesstuff.wanderlens.feature.planner.PlannerScreen
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,7 +112,8 @@ fun WanderLensApp() {
                 )
             }
             composable(Destination.PLANNER.route) {
-                FeatureScreen("Plan your adventure", "P5 · AI Adventure Planner", "Personalized itineraries will appear here.")
+                // P4.7: grounded AI travel assistant. The full P5 itinerary planner is still pending.
+                PlannerScreen()
             }
             composable(Destination.LENS.route) {
                 FeatureScreen("Discover with your camera", "P6 · Travel Lens", "Camera and image analysis are not connected yet.")

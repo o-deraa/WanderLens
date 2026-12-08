@@ -10,6 +10,85 @@
 - Mandatory Zero-Cost API Policy: All WanderLens services (geospatial, AI, backend) must support full development and demonstration at Rp0 (no paid subscriptions, no credit cards required, no trial-only tiers, no auto-overages).
 - P1 placeholders are intentional. Replace them incrementally.
 
+## Backend (P4) rules
+- The AI backend lives in `backend/` (Python 3.12+, FastAPI). The Android app never
+  holds AI credentials; the Gemini key exists only in `backend/.env`.
+- `backend/.env` is git-ignored. Never commit it, and never log or return the key.
+- Approved AI stack: FastAPI + Uvicorn + Pydantic v2 + official `google-genai` SDK,
+  Gemini Developer API free tier only. Default model `gemini-3.8-flash`;
+  `gemini-3.1-flash-lite` is the only approved alternative.
+- Approved fallback: Groq `openai/gpt-oss-120b` via the official `groq` SDK
+  (`AsyncGroq`). Vision fallback `qwen/qwen3.8-27b` is reserved for P6.
+- No paid fallback, no billing, no Google Search/Maps grounding, no LangChain,
+  vector DB, Docker, database server or paid hosting.
+- The local server binds to `127.0.0.1` and must not be exposed publicly.
+- Missing `GEMINI_API_KEY` is an unavailable feature (`503 ai_unavailable`), not a
+  startup failure. Never fabricate AI content when the provider fails.
+- Geographic facts and routes come from data providers, not from LLM output.
+- Provider calls go through `AiService`; new providers implement the existing
+  contract in `app/services/ai/contract.py`.
+- Backend gate before handover: `cd backend; .\.venv\Scripts\python.exe -m pytest`.
+
+### AI tools and grounding (P4.4–P4.6)
+- The model may only call tools in `app/services/ai/tools/definitions.py`. Adding a
+  tool means adding it to `TOOL_SPECS`; never accept a model-supplied URL, path,
+  command or code.
+- Tool arguments are validated by Pydantic **before** any provider request. Keep
+  the limits: 20 nearby results, 10 route waypoints, 5 tool calls, 3 tool rounds.
+- Automatic function calling stays disabled in the SDK; execution happens only in
+  `ToolExecutor`.
+- Geospatial facts (coordinates, place ids, distances, routes, opening hours) come
+  from Geoapify only. Responses must report `grounding` honestly and must never
+  fabricate a successful result when a tool fails.
+- Provider metadata is untrusted data: sanitise it and keep the
+  `data_trust` marker when handing it to the model.
+- `GEOAPIFY_API_KEY` lives only in `backend/.env`. The backend counts its own
+  credits against a conservative daily ceiling; the Android app shares the same
+  Geoapify account quota.
+- Prompt templates are server-controlled (`app/services/ai/prompts.py`). A client
+  may never supply a system instruction or template name.
+- Conversation context is stateless and bounded: max 10 history turns, explicit
+  location only, no server-side conversation storage.
+
+### Multi-provider routing (P4 fallback)
+- Primary is Gemini, fallback is Groq. Both are reached only through
+  `ProviderRouter`; endpoints must not call a provider directly.
+- Fallback is allowed **only** on quota/429, transient 5xx, timeout, network
+  error, or missing primary credentials. It is **never** allowed on caller
+  errors (`invalid_request`), safety refusals, cancellation, or
+  unsupported/unauthorized data requests. Encode this via
+  `ApiError(fallback_eligible=...)` and keep `router.NO_FALLBACK_CODES` current.
+- Hard limits: one provider switch per user request and one retry for transient
+  failures. Never re-enable SDK-level retries (`AsyncGroq(max_retries=0)`).
+- Wrap a whole user request in `router.request_scope()` so tool loops cannot
+  switch twice; the first successful provider is pinned.
+- A switch must rebuild context from the neutral contract (tool name, validated
+  args, JSON result). Never pass provider-specific tool-call ids or reasoning
+  between providers, and never re-run a completed Geoapify call.
+- Quotas are per `(provider, model, UTC day)` in SQLite and must count every
+  dispatched request, retry and tool-loop iteration. Circuit breaker: 3
+  consecutive transient failures, 300 s cooldown, honour `Retry-After`, one
+  recovery probe at a time.
+- `GROQ_API_KEY` lives only in `backend/.env`. Keep `provider` and
+  `fallback_used` in API responses so multi-provider processing stays disclosed.
+
+### Android AI client (P4.7)
+- The app reaches the backend only through `AiRepository`; it never calls a provider
+  directly and never stores a Gemini/Groq key. Provider selection is backend-owned.
+- Wrap every failure in a typed `AiError` and map the backend's stable `code` first,
+  HTTP status second. Never surface raw exception text to the UI.
+- Never swallow `CancellationException`: cancellation is user intent.
+- Location is opt-in. Do not collect a fix unless the user enabled sharing, and never
+  send coordinates without explicit consent.
+- Keep `PlaceReference.point` populated when replaying known places: the backend is
+  stateless, so a follow-up route request cannot resolve an id without coordinates.
+- `limits` and `geospatial` in `/ai/status` mix strings, numbers and booleans. Decode
+  them as `JsonElement`; a typed map breaks the entire status parse.
+- Do not render model or provider names anywhere in the UI; they may change per request.
+- Cleartext HTTP is debug-only and restricted to loopback (`10.0.2.2`, `127.0.0.1`).
+  Release builds must keep `cleartextTrafficPermitted="false"`.
+- ViewModel tests need `MainDispatcherRule`; `viewModelScope` does not run on a bare JVM.
+
 ## Mandatory Development Workflow
 
 ### Agent Responsibilities

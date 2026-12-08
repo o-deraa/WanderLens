@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  DEBUG ONLY. The local WanderLens AI backend runs over plain HTTP on the developer machine.
+  Cleartext is restricted to loopback hosts and is never permitted in release builds, which use
+  the platform default (cleartext blocked).
+-->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <!-- Host machine loopback as seen from the standard Android emulator. -->
+        <domain includeSubdomains="false">10.0.2.2</domain>
+        <!-- Device loopback, used with `adb reverse tcp:8000 tcp:8000`. -->
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Default (release) network policy: cleartext HTTP is refused everywhere.
+
+  The debug source set overrides this file with one that permits cleartext to loopback hosts only,
+  so the local AI backend can be reached during development without weakening release builds.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

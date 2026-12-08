@@ -1,14 +1,16 @@
-# WanderLens — P2.3.1 Map & Layer Switcher
+
+
+# WanderLens — P4.1–P4.3 AI Backend Foundation
 
 **WanderLens: AI-Powered Open World Travel Companion**
 Package / applicationId: `com.deradoesstuff.wanderlens`
 
 Android-only app, Kotlin + Jetpack Compose, single `:app` module.
-**A real MapLibre map with a Default (OpenFreeMap Liberty) / Satellite (MapTiler)
-layer switcher, plus foreground GPS location (user dot, accuracy circle, follow
-mode) are implemented. Sensors/compass, camera, AI, backend and storage are not
-implemented yet.** All feature screens other than Explore are intentional
-placeholders.
+**Implemented: a real MapLibre map (Default/Satellite layers), foreground GPS
+location, device sensors/compass, and the P3 geospatial services (search,
+nearby POIs, place details, routing). P4.1–P4.3 add a local Python AI backend in
+`backend/` — the Android app does not call it yet.** Camera, visual-to-place
+search, persistence and the remaining feature screens are still placeholders.
 
 ---
 
@@ -167,6 +169,91 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ---
 
+## AI backend (P4.1–P4.6)
+
+A local Python service in [`backend/`](backend/) keeps the Gemini and Geoapify keys
+out of the APK. It is a separate process; the Android app does not call it yet.
+
+```powershell
+cd backend
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+Copy-Item .env.example .env      # add GEMINI_API_KEY and GEOAPIFY_API_KEY
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --port 8000
+.\\.venv\Scripts\python.exe -m pytest
+```
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/v1/health` | Backend liveness |
+| GET | `/api/v1/ai/status` | AI + geospatial availability, model, limits, budgets |
+| POST | `/api/v1/ai/chat` | Free-form travel text |
+| POST | `/api/v1/ai/structured` | Schema-validated JSON |
+| POST | `/api/v1/ai/grounded` | Tool-verified places and routes |
+
+* Gemini Developer API **free tier only** (default `gemini-3.8-flash`,
+  alternative `gemini-3.1-flash-lite`). No billing, no paid fallback.
+* **Automatic fallback** to Groq `openai/gpt-oss-120b` when Gemini is rate-limited,
+  times out, fails transiently or has no credentials. One switch per request, one
+  transient retry, per-provider circuit breaker and daily quotas. Responses report
+  `provider` and `fallback_used`.
+* Geospatial facts come from Geoapify through five allowlisted tools. The model
+  never invents coordinates, distances or routes; responses carry a
+  `grounding` flag (`verified` / `partial` / `unverified`).
+* Without keys the backend still starts; features report themselves unavailable.
+* Binds to `127.0.0.1`; do not expose it publicly.
+
+Details: [backend/README.md](backend/README.md),
+[docs/P4.1-P4.3_AI_FOUNDATION_REPORT.md](docs/P4.1-P4.3_AI_FOUNDATION_REPORT.md),
+[docs/P4.4-P4.6_AI_ORCHESTRATION_REPORT.md](docs/P4.4-P4.6_AI_ORCHESTRATION_REPORT.md),
+[docs/P4_MULTI_PROVIDER_AI_REPORT.md](docs/P4_MULTI_PROVIDER_AI_REPORT.md),
+[docs/P4_FINAL_VERIFICATION_REPORT.md](docs/P4_FINAL_VERIFICATION_REPORT.md).
+
+---
+
+## Planner AI assistant (P4.7)
+
+The **Planner** tab hosts a grounded travel assistant that answers only from verified
+map data, and says so when it cannot verify something.
+
+### Run it
+
+```powershell
+# 1. Start the backend
+cd backend
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+# 2. Emulator: nothing to do (10.0.2.2 is the host).
+#    Physical device over USB: forward the port, and repeat after every reconnect.
+& "$env:ANDROID_HOME\platform-tools\adb.exe" reverse tcp:8000 tcp:8000
+
+# 3. Install
+& "$env:ANDROID_HOME\platform-tools\adb.exe" install -r app\build\outputs\apk\debug\app-debug.apk
+```
+
+An optional base URL can be set as `AI_BACKEND_BASE_URL` in `local.properties`, as a Gradle
+property, or as an environment variable. When blank, the app probes `10.0.2.2` then
+`127.0.0.1`.
+
+### What it does
+
+* Bounded conversation (10 turns on the wire), cancellation, retry for retryable failures,
+  and a New conversation action.
+* Verified place cards with provider attribution, plus route cards showing **routed** and
+  straight-line distance separately.
+* Grounding indicators: green *Verified with map data*, amber *Partly verified*, red
+  *Unverified — no map data*.
+* Location sharing is **off by default** and is the only way coordinates leave the device.
+* Model and provider names are intentionally hidden; the backend may route to any approved
+  model without a UI change.
+
+### Credentials
+
+No Gemini or Groq key is present in the APK. Both live in `backend/.env` and are used only
+by the backend.
+
+---
+
 ## Configuration
 
 The Default layer needs no configuration. The Satellite layer needs a MapTiler
@@ -195,6 +282,19 @@ the stale (empty) value.
 
 ## Known limitations
 
+- **The Planner AI assistant requires the backend to be running.** The app reaches it over
+  loopback (`10.0.2.2` on emulators, `adb reverse` on physical devices); with the backend
+  stopped the Planner shows an offline banner and Reconnect action.
+- **Verified place cards are not tappable yet.** Opening one on the Explore map needs an
+  Explore-screen change, which is out of scope for P4.
+- **Live AI verification is incomplete for Gemini only.** One live Gemini text
+  generation succeeded (`gemini-3.8-flash`, 13/4/184 tokens), and the Groq
+  fallback is fully live-verified (text, structured output, grounded tool loop,
+  and automatic Gemini→Groq switching). Gemini's structured-output and grounded
+  runs remain unverified because its free daily quota is exhausted.
+- The backend is unauthenticated and loopback-only. Do not expose it.
+- Backend and app share one Geoapify account quota; the backend counts only its
+  own credits.
 - The Explore layout was only exercised on one screen size; small screens,
   landscape and large font scales still need a manual pass (the test device
   blocks `wm size`/`wm density`).
