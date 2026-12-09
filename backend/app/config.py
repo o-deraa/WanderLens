@@ -97,6 +97,11 @@ class Settings(BaseSettings):
     #: SQLite file for provider-scoped quota + circuit state.
     quota_db_path: str = "backend_quota.sqlite3"
 
+    # --- Local accounts (P10.1) -------------------------------------------
+    #: Accounts live in their own file: a quota reset must never delete a user, and
+    #: deleting a user must never refund provider budget. Git-ignored, never in the APK.
+    auth_db_path: str = "backend_auth.sqlite3"
+
     @field_validator("ai_primary_provider", "ai_fallback_provider", mode="before")
     @classmethod
     def _normalize_provider(cls, value: object) -> object:

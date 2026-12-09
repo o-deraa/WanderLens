@@ -141,6 +141,8 @@ class BackendAiRepository(
     private val configuredBaseUrl: String = "",
     private val apiFactory: (String) -> AiBackendApi = { AiBackendClientFactory.create(it) },
     private val probe: (suspend (String) -> Boolean)? = null,
+    /** The traveler's preferred language, applied as a default. Never an override. */
+    private val defaultLanguage: (() -> String?)? = null,
 ) : AiRepository {
 
     @Volatile
@@ -246,6 +248,9 @@ class BackendAiRepository(
             locationLabel = if (location != null) locationLabel else null,
             transport = transport,
             maxResults = maxResults.coerceIn(1, 10),
+            // A default only: a language stated in the prompt is extracted by the backend
+            // and still wins over this.
+            language = defaultLanguage?.invoke()?.takeIf { it.isNotBlank() },
         )
         val response = api.recommendations(request)
         val body = response.body()

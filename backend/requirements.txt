@@ -11,3 +11,5 @@ groq==1.7.0
 # P6.3 Travel Lens: multipart uploads (FastAPI form/file parsing) and image validation.
 python-multipart==0.0.20
 pillow==12.1.0
+# P10.1 local accounts: Argon2id password hashing (the only new dependency).
+argon2-cffi==25.1.0

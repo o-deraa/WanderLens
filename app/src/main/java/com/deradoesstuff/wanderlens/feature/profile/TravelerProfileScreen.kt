@@ -45,7 +45,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.deradoesstuff.wanderlens.data.local.Workspace
 import com.deradoesstuff.wanderlens.data.profile.PreferenceProfileStore
+import com.deradoesstuff.wanderlens.domain.model.Account
 import com.deradoesstuff.wanderlens.domain.model.QuestCategory
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.model.TravelerProfile
@@ -69,11 +71,18 @@ fun TravelerProfileScreen(
     onOpenAchievements: () -> Unit = {},
     onOpenCollection: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
+    /** The signed-in account, or null in guest mode (P10.1). */
+    account: Account? = null,
+    /** Which local workspace this profile belongs to. */
+    workspace: Workspace = Workspace.GUEST,
+    onChangePassword: () -> Unit = {},
+    onSignOut: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val store = remember { PreferenceProfileStore(context.applicationContext) }
+    // P10.1: the avatar is workspace-scoped, so one account cannot see another's image.
+    val store = remember(workspace) { PreferenceProfileStore(context.applicationContext, workspace) }
 
     var privacyOpen by remember { mutableStateOf(false) }
 
@@ -143,6 +152,20 @@ fun TravelerProfileScreen(
 
         item { StatsCard(state) }
 
+        // P10.1 account settings. Absent in guest mode: there is no account to manage.
+        if (account != null) {
+            item {
+                AccountCard(
+                    email = account.email,
+                    isGuest = false,
+                    onChangePassword = onChangePassword,
+                    onSignOut = onSignOut,
+                )
+            }
+        } else {
+            item { AccountCard(email = null, isGuest = true, onChangePassword = {}, onSignOut = {}) }
+        }
+
         item {
             ActionCard(
                 onOpenAchievements = onOpenAchievements,
@@ -160,9 +183,14 @@ fun TravelerProfileScreen(
 
         item {
             Text(
-                "This profile is stored only on this device. There is no account, no cloud sync " +
-                    "and nothing is uploaded to an AI provider. Uninstalling the app or clearing " +
-                    "its data removes it.",
+                if (account == null) {
+                    "Guest mode: this profile and collection stay on this device and are not " +
+                        "tied to an account. Signing in creates a separate workspace."
+                } else {
+                    "This profile is stored only on this device inside your account's " +
+                        "workspace. There is no cloud sync, and your profile is never sent to " +
+                        "an AI provider. Uninstalling the app or clearing its data removes it."
+                },
                 style = MaterialTheme.typography.labelSmall,
             )
         }
@@ -353,6 +381,65 @@ private fun StatsCard(state: TravelerProfileUiState) {
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun AccountCard(
+    email: String?,
+    isGuest: Boolean,
+    onChangePassword: () -> Unit,
+    onSignOut: () -> Unit,
+) {
+    var confirmSignOut by remember { mutableStateOf(false) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Account", style = MaterialTheme.typography.titleMedium)
+            if (isGuest || email == null) {
+                Text(
+                    "You are using WanderLens as a guest. Sign in to enable AI features; your " +
+                        "guest data stays on this device.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                Text(email, style = MaterialTheme.typography.bodyMedium)
+                OutlinedButton(onClick = onChangePassword, modifier = Modifier.fillMaxWidth()) {
+                    Text("Change password")
+                }
+                OutlinedButton(
+                    onClick = { confirmSignOut = true },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Sign out") }
+            }
+            Text(
+                "Your email is not verified and there is no password recovery. Travel data is " +
+                    "local to this device.",
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+    }
+    if (confirmSignOut) {
+        AlertDialog(
+            onDismissRequest = { confirmSignOut = false },
+            title = { Text("Sign out?") },
+            text = {
+                Text(
+                    "Your trips, places, journal and quest progress stay on this device and " +
+                        "come back when you sign in again.",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmSignOut = false
+                        onSignOut()
+                    },
+                ) { Text("Sign out") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmSignOut = false }) { Text("Cancel") }
+            },
+        )
     }
 }
 

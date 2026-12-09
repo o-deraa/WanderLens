@@ -15,6 +15,13 @@ from app.core.redaction import clear_registered_secrets
 from app.main import create_app
 from app.services.ai.budget import RequestBudget
 from app.services.ai.gemini import GeminiAiService, GeminiProvider, UnavailableAiService
+from app.services.auth.security import (
+    SESSION_LIFETIME_DAYS,
+    hash_password_sync,
+    mint_token,
+    token_hash,
+)
+from app.services.auth.throttle import expiry_after
 from app.services.geoapify.client import GeoapifyClient
 from app.services.geoapify.quota import GeoapifyBudget
 
@@ -73,6 +80,9 @@ def make_settings(**overrides: object) -> Settings:
         "geoapify_max_results": 20,
         "geoapify_max_waypoints": 10,
         "geoapify_daily_credit_budget": 500,
+        # Accounts stay in memory: a test run must not leave files behind or touch the
+        # developer's real account database.
+        "auth_db_path": ":memory:",
         "environment": "test",
         "log_level": "WARNING",
     }
@@ -108,8 +118,28 @@ def make_gemini_service(fake_client: object, **overrides: object) -> GeminiAiSer
     return GeminiAiService(provider)
 
 
+TEST_ACCOUNT_EMAIL = "tester@example.test"
+TEST_ACCOUNT_PASSWORD = "a-long-test-passphrase"
+
+def seed_session(app: object, api_client: TestClient) -> str:
+    """Create one real account and session, then attach it to the client.
+
+    The tests exercise the real authentication path rather than an overridden dependency:
+    the bearer token here is a genuine one, stored as a hash in the auth database.
+    """
+    store = app.state.auth_store  # type: ignore[attr-defined]
+    user = store.create_user(TEST_ACCOUNT_EMAIL, hash_password_sync(TEST_ACCOUNT_PASSWORD))
+    token = mint_token()
+    store.create_session(user.id, token_hash(token), expiry_after(SESSION_LIFETIME_DAYS))
+    api_client.headers["Authorization"] = f"Bearer {token}"
+    return token
+
 def client_with(service: object, settings: Settings | None = None) -> TestClient:
-    """Build a started TestClient whose app state holds the given AI service."""
+    """Build a started TestClient whose app state holds the given AI service.
+
+    Authenticated by default: the AI routes are gated behind a session, so every existing
+    assertion keeps exercising the endpoint it was written for.
+    """
     resolved = settings or make_settings()
     app = create_app(resolved)
     app.dependency_overrides[get_settings] = lambda: resolved
@@ -117,7 +147,9 @@ def client_with(service: object, settings: Settings | None = None) -> TestClient
     app.dependency_overrides[get_ai_configured] = lambda: isinstance(
         service, GeminiAiService
     )
-    return TestClient(app)
+    client = TestClient(app)
+    seed_session(app, client)
+    return client
 
 
 def make_geo_client(
