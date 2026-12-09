@@ -21,6 +21,7 @@ import com.deradoesstuff.wanderlens.data.api.dto.GuideItineraryContextDto
 import com.deradoesstuff.wanderlens.data.api.dto.GuidePlaceDto
 import com.deradoesstuff.wanderlens.data.api.dto.GuideResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryStopContextDto
+import com.deradoesstuff.wanderlens.data.api.dto.JournalSummaryRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.PhotoValidationResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.QuestDto
 import com.deradoesstuff.wanderlens.data.api.dto.QuestGenerationRequestDto
@@ -87,6 +88,7 @@ import com.deradoesstuff.wanderlens.domain.model.ItineraryLeg
 import com.deradoesstuff.wanderlens.domain.model.ItineraryStatus
 import com.deradoesstuff.wanderlens.domain.model.ItineraryStop
 import com.deradoesstuff.wanderlens.domain.model.ItineraryTotals
+import com.deradoesstuff.wanderlens.domain.model.JournalSummary
 import com.deradoesstuff.wanderlens.domain.model.Place
 import com.deradoesstuff.wanderlens.domain.model.PlaceCategory
 import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
@@ -559,6 +561,31 @@ class BackendAiRepository(
             AiResult.Failure(AiError.MalformedResponse("Empty validation response."))
         } else {
             AiResult.Failure(mapHttpError(response.code(), response.errorBody()))
+        }
+    }
+
+    override suspend fun summariseJournal(
+        title: String,
+        body: String,
+        language: String,
+    ): AiResult<JournalSummary> = safeCall { api ->
+        // Only the caller's own text and a language; the instruction is server-controlled.
+        val response = api.journalSummarise(
+            JournalSummaryRequestDto(
+                title = title.trim().take(120),
+                body = body.trim().take(4000),
+                language = language,
+            ),
+        )
+        val payload = response.body()
+        when {
+            response.isSuccessful && payload != null -> AiResult.Success(
+                JournalSummary(summary = payload.summary, limitations = payload.limitations),
+            )
+            response.isSuccessful -> AiResult.Failure(
+                AiError.MalformedResponse("Empty summary response."),
+            )
+            else -> AiResult.Failure(mapHttpError(response.code(), response.errorBody()))
         }
     }
 

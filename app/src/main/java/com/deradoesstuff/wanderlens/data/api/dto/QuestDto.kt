@@ -74,3 +74,23 @@ data class PhotoValidationResponseDto(
     @SerialName("provider") val provider: String = "",
     @SerialName("fallback_used") val fallbackUsed: Boolean = false,
 )
+
+/**
+ * P9.5 journal summary. The request carries only the user's own text: the backend owns the
+ * instruction, so there is deliberately no system-instruction field here.
+ */
+@Serializable
+data class JournalSummaryRequestDto(
+    @SerialName("title") val title: String = "",
+    @SerialName("body") val body: String,
+    @SerialName("language") val language: String? = "English",
+)
+
+@Serializable
+data class JournalSummaryResponseDto(
+    @SerialName("summary") val summary: String = "",
+    @SerialName("model") val model: String = "",
+    @SerialName("provider") val provider: String = "",
+    @SerialName("fallback_used") val fallbackUsed: Boolean = false,
+    @SerialName("limitations") val limitations: List<String> = emptyList(),
+)

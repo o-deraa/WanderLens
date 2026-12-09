@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -31,8 +32,15 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.deradoesstuff.wanderlens.core.designsystem.FeatureScreen
 import com.deradoesstuff.wanderlens.data.location.FusedLocationProviderImpl
+import com.deradoesstuff.wanderlens.data.local.WanderLensDatabase
+import com.deradoesstuff.wanderlens.data.profile.PreferenceProfileStore
 import com.deradoesstuff.wanderlens.data.repository.BackendAiRepository
-import com.deradoesstuff.wanderlens.data.repository.InMemoryQuestRepository
+import com.deradoesstuff.wanderlens.data.repository.RoomDiscoveryRepository
+import com.deradoesstuff.wanderlens.data.repository.RoomJournalRepository
+import com.deradoesstuff.wanderlens.data.repository.RoomLocalDataReset
+import com.deradoesstuff.wanderlens.data.repository.RoomQuestRepository
+import com.deradoesstuff.wanderlens.data.repository.RoomSavedPlaceRepository
+import com.deradoesstuff.wanderlens.data.repository.RoomSavedTripRepository
 import com.deradoesstuff.wanderlens.domain.model.Place
 import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
 import com.deradoesstuff.wanderlens.domain.model.GuideDestination
@@ -48,20 +56,34 @@ import com.deradoesstuff.wanderlens.feature.planner.PlannerScreen
 import com.deradoesstuff.wanderlens.feature.quest.LocatedFix
 import com.deradoesstuff.wanderlens.feature.quest.QuestScreen
 import com.deradoesstuff.wanderlens.feature.quest.QuestViewModel
+import com.deradoesstuff.wanderlens.feature.trips.TripsScreen
+import com.deradoesstuff.wanderlens.feature.trips.TripsViewModel
+import com.deradoesstuff.wanderlens.feature.planner.resumeTrip
 import com.deradoesstuff.wanderlens.feature.planner.PlannerViewModel
 import com.deradoesstuff.wanderlens.feature.planner.addToTrip
 import com.deradoesstuff.wanderlens.feature.planner.setMode
+import com.deradoesstuff.wanderlens.feature.profile.TravelerProfileScreen
+import com.deradoesstuff.wanderlens.feature.profile.TravelerProfileViewModel
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 import com.deradoesstuff.wanderlens.BuildConfig
+import com.deradoesstuff.wanderlens.domain.model.SavedPlace
+import com.deradoesstuff.wanderlens.domain.model.TravelerProfile
+import com.deradoesstuff.wanderlens.domain.repository.SavedPlaceRepository
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WanderLensApp() {
     val nav = rememberNavController()
+    val scope = rememberCoroutineScope()
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route ?: Destination.EXPLORE.route
     val selected = Destination.entries.firstOrNull { it.route == route } ?: Destination.EXPLORE
@@ -81,6 +103,31 @@ fun WanderLensApp() {
     // Planner edits. Sharing one instance is what keeps "Add to trip" additive rather
     // than starting a second itinerary.
     val appContext = LocalContext.current.applicationContext
+    // P9: one database instance behind one set of repositories, so every screen reads and
+    // writes the same records. Constructed here because the whole app must share it.
+    val database = remember { WanderLensDatabase.get(appContext) }
+    val savedPlaces = remember { RoomSavedPlaceRepository(database.savedPlaceDao()) }
+    val savedTrips = remember { RoomSavedTripRepository(database.savedTripDao()) }
+    val discoveries = remember { RoomDiscoveryRepository(database.discoveryDao()) }
+    val journal = remember { RoomJournalRepository(database.journalDao()) }
+    val localReset = remember { RoomLocalDataReset(database) }
+    // P9.9: the traveler profile is device-local DataStore state, never an account.
+    val profileStore = remember { PreferenceProfileStore(appContext) }
+    val travelerProfile by profileStore.observeProfile().collectAsStateWithLifecycle(
+        initialValue = TravelerProfile(),
+    )
+    val aiRepository = remember {
+        BackendAiRepository(configuredBaseUrl = BuildConfig.AI_BACKEND_BASE_URL)
+    }
+
+    // The ids of saved places, observed reactively so every screen's Save button reflects
+    // the real saved state without a manual refresh. The mapped flow is remembered so the
+    // operator is not created on every recomposition.
+    val savedPlaceIdFlow = remember(savedPlaces) {
+        savedPlaces.observeSaved().map { rows -> rows.map { it.placeId }.toSet() }
+    }
+    val savedPlaceIds: Set<String> by savedPlaceIdFlow.collectAsStateWithLifecycle(emptySet())
+
     val planner: PlannerViewModel = viewModel(
         factory = PlannerViewModel.factory(
             repository = BackendAiRepository(
@@ -94,6 +141,9 @@ fun WanderLensApp() {
                         .let { (it as LocationUpdate.Fix).location.point }
                 }
             },
+            tripRepository = savedTrips,
+            // Default only: anything set in a trip request still wins.
+            profileTransport = { travelerProfile.transport },
         ),
     )
     // Hoisted to app scope so generated guide state (sections, audio, Q&A, nearby) survives
@@ -114,9 +164,8 @@ fun WanderLensApp() {
             narrator = remember { GuideSpeaker(appContext) },
         ),
     )
-    // One repository instance owns quests and progression; hoisting it (and the ViewModel)
-    // here is what preserves accepted quests across tab switches and map views.
-    val questRepository = remember { InMemoryQuestRepository() }
+    // P9.3: quests, XP and achievements now live in Room, so they survive a process restart.
+    val questRepository = remember { RoomQuestRepository(database, database.questDao()) }
     val questViewModel: QuestViewModel = viewModel(
         factory = QuestViewModel.factory(
             repository = questRepository,
@@ -133,6 +182,34 @@ fun WanderLensApp() {
                 }
             },
             itineraryStops = { planner.trip.value.draft.places.map { it.displayTitle } },
+        ),
+    )
+
+    // P9.6: the collection dashboard. It observes the same repositories the other tabs write
+    // to, so a save in Explore appears here without a manual refresh.
+    val tripsViewModel: TripsViewModel = viewModel(
+        factory = TripsViewModel.factory(
+            places = savedPlaces,
+            trips = savedTrips,
+            discoveries = discoveries,
+            journal = journal,
+            quests = questRepository,
+            reset = localReset,
+            summarizer = aiRepository,
+            language = { travelerProfile.language },
+        ),
+    )
+
+    // P9.9: profile statistics are read straight from the repositories.
+    val profileViewModel: TravelerProfileViewModel = viewModel(
+        factory = TravelerProfileViewModel.factory(
+            profiles = profileStore,
+            places = savedPlaces,
+            trips = savedTrips,
+            discoveries = discoveries,
+            journal = journal,
+            quests = questRepository,
+            reset = localReset,
         ),
     )
 
@@ -232,6 +309,26 @@ fun WanderLensApp() {
                         open(Destination.GUIDE)
                     },
                     onProfile = { open(Destination.PROFILE) },
+                    onSavePlace = { place ->
+                        // A searched place is provider-backed, so provenance is provider.
+                        scope.launch {
+                            savedPlaces.save(
+                                SavedPlace(
+                                    placeId = place.id,
+                                    name = place.name,
+                                    point = place.point,
+                                    category = place.category,
+                                    address = place.formattedAddress,
+                                    city = place.city,
+                                    district = place.district,
+                                    country = place.country,
+                                    provenance = "provider",
+                                    savedAtMillis = System.currentTimeMillis(),
+                                ),
+                            )
+                        }
+                    },
+                    savedPlaceIds = savedPlaceIds,
                     focusRequest = exploreRequest,
                     onFocusConsumed = { exploreRequest = null },
                     itineraryRequest = itineraryRequest,
@@ -387,10 +484,64 @@ fun WanderLensApp() {
                 )
             }
             composable(Destination.TRIPS.route) {
-                FeatureScreen("Your journeys", "P9 · Travel Collection", "Saved trips and discoveries will appear here.")
+                // P9.6: saved trips, places, discoveries, journal and adventure history.
+                TripsScreen(
+                    viewModel = tripsViewModel,
+                    onOpenTrip = { trip ->
+                        // Resuming restores the stored plan and snapshot; nothing is fetched.
+                        planner.resumeTrip(trip)
+                        planner.setMode(PlannerMode.TRIP)
+                        openTab(Destination.PLANNER)
+                    },
+                    onViewPlace = { place ->
+                        exploreRequest = ExploreRequest(
+                            place = Place(
+                                id = place.placeId,
+                                name = place.name,
+                                formattedAddress = place.address,
+                                point = place.point,
+                                city = place.city,
+                                district = place.district,
+                                country = place.country,
+                            ),
+                            id = ++requestSeq,
+                        )
+                        openTab(Destination.EXPLORE)
+                    },
+                    onOpenDiscovery = { discovery ->
+                        // A saved landmark with a provider record is a guide destination.
+                        val placeId = discovery.placeId
+                        val point = discovery.placePoint
+                        if (placeId != null && point != null) {
+                            guideRequest = GuideRequest(
+                                destination = GuideDestination(
+                                    placeId = placeId,
+                                    name = discovery.placeName ?: discovery.title,
+                                    formattedAddress = "",
+                                    point = point,
+                                    origin = GuidePlaceOrigin.PROVIDER,
+                                ),
+                                id = ++requestSeq,
+                            )
+                            open(Destination.GUIDE)
+                        }
+                    },
+                )
             }
             composable(Destination.PROFILE.route) {
-                FeatureScreen("Travel profile", "P9 · Preferences", "Travel preferences will be stored locally in a later phase.")
+                // P9.9: local traveler profile with statistics derived from real records.
+                TravelerProfileScreen(
+                    viewModel = profileViewModel,
+                    onOpenAchievements = {
+                        // Achievements live on the Quest tab; jump there rather than duplicate it.
+                        openTab(Destination.QUEST)
+                    },
+                    onOpenCollection = { openTab(Destination.TRIPS) },
+                    onOpenAbout = {
+                        // The About dialog is part of the profile screen itself.
+                        open(Destination.PROFILE)
+                    },
+                )
             }
             composable(Destination.GUIDE.route) {
                 // P7: the tour guide for one destination. Opened from Explore, Lens or the

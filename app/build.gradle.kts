@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
 }
 
 /**
@@ -76,9 +77,18 @@ android {
         compose = true
         buildConfig = true
     }
+    // Exported schemas are the migration baseline for every later version bump.
+    ksp {
+        arg("room.schemaLocation", "$projectDir/schemas")
+        arg("room.generateKotlin", "true")
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
         targetCompatibility = JavaVersion.VERSION_21
+    }
+    // Room tests need the real framework SQLite, so they run under Robolectric on the JVM.
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
     }
 }
 kotlin { jvmToolchain(21) }
@@ -106,7 +116,16 @@ dependencies {
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.view)
     implementation(libs.exifinterface)
+    // P9: local-first persistence. Room + KSP, observed through Flow.
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    ksp(libs.room.compiler)
     debugImplementation(libs.compose.tooling)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
+    // Robolectric-free Room testing: the JVM variant runs the real SQLite via Room's
+    // in-memory database, so DAO and transaction rules are proven without a device.
+    testImplementation(libs.room.testing)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.robolectric)
 }

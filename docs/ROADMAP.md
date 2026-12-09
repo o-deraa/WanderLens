@@ -221,7 +221,7 @@ P5 active-trip and time-budget report: [P5.7-P5.8_ACTIVE_TRIP_REPORT.md](P5.7-P5
       Documented limitations stand: landmark matching remains uncertain, and Gemini serving
       the vision path is unverified live (free daily quota exhausted).
 - [x] **P7** — Tour Guide implemented and user-accepted.
-- [ ] **P9+** — Travel Collection, persistence, visual-to-place search. Not implemented.
+- [ ] **P10** — integration, physical-device testing, documentation. Not started.
 
 P6 Travel Lens report: [P6.0-P6.3_TRAVEL_LENS_REPORT.md](P6.0-P6.3_TRAVEL_LENS_REPORT.md).
 P6 final verification report: [P6_FINAL_VERIFICATION_REPORT.md](P6_FINAL_VERIFICATION_REPORT.md).
@@ -295,6 +295,38 @@ P7 report: [P7_PERSONAL_TOUR_GUIDE_REPORT.md](P7_PERSONAL_TOUR_GUIDE_REPORT.md).
       is lost on process death until P9 persistence.
 
 P8 report: [P8_ADVENTURE_MODE_REPORT.md](P8_ADVENTURE_MODE_REPORT.md).
+
+## Phase P9 — Travel Collection (P9.0–P9.7 IMPLEMENTED — AWAITING USER ACCEPTANCE)
+- [x] **P9.0 Room foundation** — Room 2.8.5 + KSP, one `WanderLensDatabase`, nine tables, schema
+      exported, schema-versioned without destructive migration, all DAO access off the main
+      thread, trip stops and quest rewards written transactionally.
+- [x] **P9.1 Saved places** — save/unsave/list/search/notes, duplicate refused by primary key,
+      Save action in Explore details, nothing saved automatically.
+- [x] **P9.2 Saved itineraries** — the active trip autosaves with stops, origin, transport,
+      visit durations, departure time, budget, route snapshot, grounding and stale flag.
+      Resume restores the stored snapshot and never triggers AI or routing.
+- [x] **P9.3 Quest persistence** — `RoomQuestRepository` replacing the in-memory one: same
+      state machine, ceiling, GPS rules and evidence distinctions; XP awarded once by primary
+      key inside the completion transaction; levels/achievements derived from stored records.
+- [x] **P9.4 Discoveries** — save Lens analyses, landmarks, food, translations and guide text
+      with provenance and qualitative confidence; no images, EXIF, audio or coordinate traces.
+- [x] **P9.5 Journal** — local CRUD and search, offline; `ai_summary` stored separately so AI
+      text can never overwrite the user's own words.
+- [x] **P9.6 Trips dashboard** — real tabs for trips, places, discoveries, journal and adventure
+      history, with search, empty states and confirmed deletions; the placeholder is gone.
+- [x] **P9.7 integration** — one shared database behind every screen; a saved place updates the
+      dashboard through Flow; a resumed trip restores the editable itinerary.
+- [x] **P9.9 Traveler profile & collection** — device-local profile (name, bio, avatar,
+      interests, language, transport) with statistics derived from real records and an explicit
+      profile-only reset; Trips gains an **All** default feed over every collection record;
+      AI journal summarisation finished with a server-controlled instruction, explicit consent
+      and a summary stored separately from the user's text.
+- [ ] **P9.8 device acceptance** — automated tests pass (422 Android, 404 backend), build and
+      lint clean, and the database was confirmed to survive a force-stop on-device. Interactive
+      save/restore acceptance is **BLOCKED** by the device's MIUI input-injection restriction and
+      is left to the project owner.
+
+P9 report: [P9_TRAVEL_COLLECTION_REPORT.md](P9_TRAVEL_COLLECTION_REPORT.md).
 
 
 

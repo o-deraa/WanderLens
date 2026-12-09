@@ -280,6 +280,61 @@
   the UI must not present them as verified or competitive.
 - Quest state is in memory and is lost on process death until P9. Do not describe it as saved.
 
+## Travel Collection and persistence (P9)
+- **One database, one instance.** `WanderLensDatabase.get(context)` is the only way to obtain it;
+  all repositories share it, because two Room opens would double the locks and the memory.
+  The backend's quota SQLite file is a separate system and must never be touched from Android.
+- **No database IO on the main thread.** DAO methods are `suspend` or return `Flow`. Never wrap a
+  DAO call in `runBlocking` in a composable.
+- **Uniqueness belongs to the schema, not to careful code.** `saved_places.place_id` and
+  `quest_completions.quest_id` are primary keys, so `INSERT OR IGNORE` *is* the duplicate guard.
+  Do not replace this with an application-level check: that is what races.
+- **A quest reward is a completion row.** XP and achievements are derived from
+  `quest_completions` and `quest_achievements`, never from a counter held in memory. Completion
+  and reward insertion must stay inside one `db.withTransaction`, and the objective update must
+  stay conditional on `is_completed = 0`, or concurrent completions can double-award.
+- **Never store raw photos, audio, EXIF or precise check-in coordinates.** Objectives keep an
+  evidence *summary* (type, distance, accuracy, a short explanation). Images are deleted after
+  upload exactly as in P6 and P8.
+- **A saved route is a snapshot.** `ItinerarySnapshot` persists geometry, legs and totals as
+  produced. Opening a saved trip restores it and must never trigger an AI call or a routing call;
+  a restored plan is a record of what was planned, not a claim about current conditions.
+- **Stop order is `position`, not `place_id`.** Reading a trip sorts by position; never re-sort by
+  id or by name, and never let a write reorder the user's stops.
+- **The AI journal summary is a separate field.** `journal_entries.ai_summary` is written only by
+  `setAiSummary`; the user's `body` is never overwritten by model output. Manual journaling must
+  stay fully offline.
+- **Deletion is explicit and confirmed.** Every destructive action goes through a confirmation,
+  and "clear all local travel data" is one transaction that removes only app content. Provider
+  credentials (`backend/.env`, `local.properties`) and backend quota are out of scope and must
+  remain untouched.
+- **No cloud sync, no account, no backup.** `allowBackup` stays `false`; data is lost on uninstall
+  or "clear app data", and that is documented behaviour, not a bug.
+- **Migrations are explicit.** Any schema version bump needs a real `Migration` and an exported
+  schema. Do not add `fallbackToDestructiveMigration()` — it would silently delete user data.
+
+## Traveler profile and collection feed (P9.9)
+- **The profile is local state, not an account.** DataStore holds name, bio, avatar file name,
+  interests, language and transport; the avatar is a file in `files/avatar`. Never add login,
+  registration, passwords, tokens or cloud sync, and never present this as an account.
+- **`TravelerProfileRepository.reset()` clears the profile only.** It must never touch the Room
+  database: resetting a name is not deleting someone's trips. "Clear all local travel data" is
+  the separate, separately-confirmed action.
+- **Profile preferences are defaults, never overrides.** Apply the preferred transport only to an
+  untouched draft and the preferred language only where a request has not stated one. An explicit
+  request setting always wins, and the UI must not claim a preference was chosen by the user.
+- **Never upload the profile, bio or avatar to a provider.** No profile field belongs in an AI
+  request; the only profile value that may travel is the language, and only as a language.
+- **Statistics are derived, never hardcoded.** Every count on the profile screen comes from the
+  repositories' flows, so clearing data empties it and no fake activity can be displayed.
+- **The All feed is derived, not stored.** It is built in `TripsUiState.feed` from the already
+  observed lists. Do not add a collection table, a denormalised copy, or a second query that can
+  drift — one source per record, and each row keeps a reference to the record it opens.
+- **Journal summarisation is consented and separate.** `POST /ai/journal/summarise` owns its
+  instruction server-side (`extra="forbid"` rejects a client one). The Android side shows a
+  consent dialog before sending, and the result goes only into `ai_summary`; `body` is never
+  rewritten by model output.
+
 ## Mandatory Development Workflow
 
 ### Agent Responsibilities

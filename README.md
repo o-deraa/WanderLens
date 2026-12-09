@@ -11,8 +11,9 @@ location, device sensors/compass, the P3 geospatial services (search, nearby POI
 place details, routing), the P4 Python AI backend in `backend/`, the P5 Smart Explore
 and Adventure Planner, the P6.1–P6.3 Travel Lens (camera, gallery, image analysis), and
 the P7 Personal Tour Guide (contextual guide, native TTS narration, destination-scoped Q&A),
-and the P8 Adventure Mode (quests, GPS check-in, photo evidence, XP and achievements).**
-Persistence and visual-to-place map search remain placeholders.
+the P8 Adventure Mode (quests, GPS check-in, photo evidence, XP and achievements), and the
+P9 Travel Collection (local-first persistence of trips, places, discoveries and journal).**
+Visual-to-place map search remains a placeholder.
 
 ---
 
@@ -148,13 +149,24 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
   [P6_FINAL_VERIFICATION_REPORT.md](docs/P6_FINAL_VERIFICATION_REPORT.md).
 
 ### Placeholder only
-- **Trips**, **Profile** — render the shared `FeatureScreen` placeholder. No logic
-  behind them. (**Guide** and **Quest** are implemented; see below.)
+- None. Every tab is implemented; Profile is a local traveler profile, not an account.
+
+### Implemented (P9)
+- **Trips** — Travel Collection: an **All** feed plus saved trips and places, saved discoveries
+  and guides, a local journal, and adventure history, all persisted in a local Room database.
+  Resuming a trip restores the stored plan without any network request. Content is private to
+  the device and is lost on uninstall or "clear app data". See
+  [P9_TRAVEL_COLLECTION_REPORT.md](docs/P9_TRAVEL_COLLECTION_REPORT.md).
+- **Profile** — a device-local traveler profile (name, bio, avatar, interests, language,
+  transport) with statistics read from real records. No account, no login, no cloud sync, and
+  nothing is uploaded to an AI provider. Resetting the profile never deletes the collection.
+- **Journal** — local entries work offline; an AI summary is opt-in, consented, and stored in its
+  own field so it can never overwrite your own writing.
 
 ### Partially implemented (P8)
 - **Quest** — Adventure Mode: AI-generated quests, provider-grounded destinations, GPS
   check-in, AI photo evidence, XP/levels/achievements and an adventure dashboard. Rewards are
-  local only and quest progress is in memory until P9 persistence. See
+  local only; quest progress now persists across restarts. See
   [P8_ADVENTURE_MODE_REPORT.md](docs/P8_ADVENTURE_MODE_REPORT.md).
 
 ### Partially implemented (P7)
@@ -165,7 +177,7 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
   [P7_PERSONAL_TOUR_GUIDE_REPORT.md](docs/P7_PERSONAL_TOUR_GUIDE_REPORT.md).
 
 ### Not implemented
-- Visual-to-place map search, local persistence, authentication.
+- Visual-to-place map search, authentication.
 
 ---
 
@@ -174,9 +186,9 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 | Check | Status |
 |---|---|
 | `:app:assembleDebug` | PASS (via Gradle Wrapper) |
-| `:app:testDebugUnitTest` | PASS — 384 tests, 0 failures (P8) |
-| `:app:lintDebug` | PASS — 0 errors (P8) |
-| Backend `pytest` | PASS — 398 tests, 0 failures (P8) |
+| `:app:testDebugUnitTest` | PASS — 422 tests, 0 failures (P9.9) |
+| `:app:lintDebug` | PASS — 0 errors (P9.9) |
+| Backend `pytest` | PASS — 404 tests, 0 failures (P9.9) |
 | Device smoke test (P1 navigation, theme, edge-to-edge) | PASS — confirmed by the project owner on a physical device |
 | Device smoke test (P2.1 map, gestures, marker, camera controls) | PASS — 15 checks confirmed by the project owner |
 | Device smoke test (P2.2/P2.3 location) | **PARTIAL** — app installs, launches and renders the map + permission banner without crashing; permission grant, user dot, accuracy circle and follow mode are **not yet verified at runtime** |
@@ -220,6 +232,7 @@ Copy-Item .env.example .env      # add GEMINI_API_KEY and GEOAPIFY_API_KEY
 | POST | `/api/v1/ai/guide/generate` | Personal Tour Guide: narrated guide for one destination (P7.0–P7.2) |
 | POST | `/api/v1/ai/quests/generate` | Adventure Mode: up to five provider-grounded quests (P8.1) |
 | POST | `/api/v1/ai/quests/validate-photo` | Adventure Mode: validate one photo against one objective (P8.3) |
+| POST | `/api/v1/ai/journal/summarise` | Travel journal: summarise the user's own entry (P9.5) |
 | POST | `/api/v1/ai/guide/follow-up` | Personal Tour Guide: one question about the guided destination (P7.4) |
 
 * Gemini Developer API **free tier only** (default `gemini-3.8-flash`,

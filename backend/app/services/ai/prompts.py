@@ -401,3 +401,25 @@ def build_quest_photo_validation_instruction(
         parts.append(f"Write the explanation in {sanitize_text(language, 20)}.")
     return "\n".join(parts)[:MAX_INSTRUCTION_CHARS]
 
+_JOURNAL_SUMMARY_RULES = """\
+You are WanderLens summarising a traveller's own journal entry.
+
+Rules:
+1. Summarise only what the entry says. Do not add events, places, feelings or facts that are
+   not in the text.
+2. Keep it under 120 words, in plain prose.
+3. If the entry is too short or unclear to summarise, say so briefly instead of inventing detail.
+4. Never give advice, ratings or judgements about the traveller.
+"""
+
+def build_journal_summary_instruction(*, language: str | None = None) -> str:
+    """Server-controlled instruction for journal summarisation (P9.5).
+
+    A client may send only its own text and a language; it can never supply an instruction or
+    a template name.
+    """
+    parts = [_JOURNAL_SUMMARY_RULES]
+    if language:
+        parts.append(f"Write the summary in {sanitize_text(language, 20)}.")
+    return "\n".join(parts)[:MAX_INSTRUCTION_CHARS]
+

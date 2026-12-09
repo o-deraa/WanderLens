@@ -139,6 +139,10 @@ fun ExploreScreen(
     /** Open the Tour Guide for a place, or with no destination from the empty state. */
     onGuide: (com.deradoesstuff.wanderlens.domain.model.Place?) -> Unit,
     onProfile: () -> Unit,
+    /** Save the selected place into the local collection (P9.1). */
+    onSavePlace: (Place) -> Unit = {},
+    /** Place ids already saved, so the Save button reflects the real state. */
+    savedPlaceIds: Set<String> = emptySet(),
     focusRequest: ExploreRequest? = null,
     onFocusConsumed: () -> Unit = {},
     /** One-shot request to show a generated itinerary's route. */
@@ -338,6 +342,8 @@ fun ExploreScreen(
                     onPlanner = onPlanner,
                     onGuide = onGuide,
                     onResetRegion = vm::resetToFallbackRegion,
+                    onSavePlace = onSavePlace,
+                    savedPlaceIds = savedPlaceIds,
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = sheetMaxHeight)
@@ -985,6 +991,8 @@ private fun ExploreSheet(
     onPlanner: () -> Unit,
     onGuide: (com.deradoesstuff.wanderlens.domain.model.Place?) -> Unit,
     onResetRegion: () -> Unit,
+    onSavePlace: (Place) -> Unit,
+    savedPlaceIds: Set<String>,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
@@ -1091,6 +1099,8 @@ private fun ExploreSheet(
                                 onClearSelection = onClearSelection,
                                 onResetRegion = onResetRegion,
                                 onGuide = onGuide,
+                                onSavePlace = onSavePlace,
+                                isSaved = selectedPlace != null && selectedPlace.id in savedPlaceIds,
                             )
                         }
                         ExploreUiMode.ROUTE_PLANNING -> {

@@ -13,8 +13,11 @@ import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.GroundedAnswer
 import com.deradoesstuff.wanderlens.domain.model.ItineraryDraft
 import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
+import com.deradoesstuff.wanderlens.domain.model.SavedTrip
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.repository.AiRepository
+import com.deradoesstuff.wanderlens.domain.repository.SavedTripRepository
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +37,10 @@ class PlannerViewModel(
     internal val repository: AiRepository,
     /** Returns the current fix only when the user has enabled location sharing. */
     internal val locationSource: suspend () -> GeoPoint? = { null },
+    /** Persists the active trip. Null keeps the Planner purely in-memory (tests, previews). */
+    internal val tripRepository: SavedTripRepository? = null,
+    /** The traveler's preferred transport, used only when the draft has not been touched. */
+    internal val profileTransport: () -> TravelMode? = { null },
 ) : ViewModel() {
 
     internal val _state = MutableStateFlow(PlannerUiState())
@@ -44,6 +51,45 @@ class PlannerViewModel(
 
     internal val _trip = MutableStateFlow(TripUiState())
     val trip: StateFlow<TripUiState> = _trip.asStateFlow()
+
+    /** Stable id of the trip currently being edited, so a re-save updates instead of duplicating. */
+    internal var activeTripId: String = UUID.randomUUID().toString()
+
+    /**
+     * Load the last active trip once, on first construction.
+     *
+     * The stored plan is restored as-is: restoring never triggers an AI call or a routing call,
+     * and a route that was recalculated elsewhere does not silently refresh here.
+     */
+    init {
+        // A profile preference is a *default*: it is applied only to an untouched draft, so a
+        // transport mode the user picked later is never overridden by it.
+        val preferred = profileTransport()
+        if (preferred != null && _trip.value.draft.transport == TravelMode.WALK) {
+            _trip.update { it.copy(draft = it.draft.withTransport(preferred)) }
+            _explore.update { it.copy(draft = it.draft.withTransport(preferred)) }
+        }
+        tripRepository?.let { repo: SavedTripRepository ->
+            viewModelScope.launch {
+                val stored = repo.lastActiveTrip() ?: return@launch
+                // Never overwrite a trip the user already started in this session.
+                if (!_trip.value.draft.isEmpty) return@launch
+                activeTripId = stored.tripId
+                _explore.update { it.copy(draft = stored.draft) }
+                _trip.update { current ->
+                    current.copy(
+                        draft = stored.draft,
+                        itinerary = stored.itinerary,
+                        isStale = stored.isStale,
+                        localPreview = stored.itinerary?.let { plan ->
+                            TripActions.preview(stored.draft, plan)
+                        },
+                        notice = "Restored \"${stored.title}\".",
+                    )
+                }
+            }
+        }
+    }
 
     private var sendJob: Job? = null
     internal var exploreJob: Job? = null
@@ -319,9 +365,16 @@ class PlannerViewModel(
         fun factory(
             repository: AiRepository,
             locationSource: suspend () -> GeoPoint? = { null },
+            tripRepository: SavedTripRepository? = null,
+        profileTransport: () -> TravelMode? = { null },
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                PlannerViewModel(repository = repository, locationSource = locationSource)
+                PlannerViewModel(
+                    repository = repository,
+                    locationSource = locationSource,
+                    tripRepository = tripRepository,
+                    profileTransport = profileTransport,
+                )
             }
         }
     }
@@ -402,6 +455,7 @@ fun PlannerViewModel.addToTrip(place: PlaceRecommendation) {
             localPreview = TripActions.preview(updated, it.itinerary),
         )
     }
+    persistActiveTrip()
 }
 
 fun PlannerViewModel.removeFromTrip(placeId: String) {
@@ -494,6 +548,7 @@ fun PlannerViewModel.setOrigin(point: GeoPoint?, label: String? = null) {
             localPreview = TripActions.preview(updated, it.itinerary),
         )
     }
+    persistActiveTrip()
 }
 
 fun PlannerViewModel.setTripTransport(mode: TravelMode) {
@@ -507,6 +562,7 @@ fun PlannerViewModel.setTripTransport(mode: TravelMode) {
             isStale = it.hasItinerary && mode != draft.transport,
         )
     }
+    persistActiveTrip()
 }
 
 /** Schedule-only: recomputes locally, never invalidates the route. */
@@ -672,6 +728,8 @@ private fun PlannerViewModel.startTripRequest(prompt: String, recalculateOnly: B
                             localPreview = TripActions.preview(synced, result.data),
                         )
                     }
+                    // The generated plan is the active trip, so it is persisted with it.
+                    persistActiveTrip()
                 }
 
                 is AiResult.Failure -> {
@@ -702,6 +760,64 @@ private fun PlannerViewModel.startTripRequest(prompt: String, recalculateOnly: B
         } finally {
             _trip.update { it.copy(isGenerating = false, isRecalculating = false) }
         }
+    }
+}
+
+/**
+ * Persist the active trip exactly as it stands.
+ *
+ * Autosave runs on every change, so the app's own draft is what survives a restart. The stored
+ * route is a snapshot: it is written here, never regenerated.
+ */
+internal fun PlannerViewModel.persistActiveTrip(title: String? = null) {
+    val repo = tripRepository ?: return
+    val state = _trip.value
+    if (state.draft.isEmpty) return
+    viewModelScope.launch {
+        val previous = repo.trip(activeTripId)
+        repo.save(
+            SavedTrip(
+                tripId = activeTripId,
+                title = title ?: previous?.title ?: state.itinerary?.title
+                    ?: state.prompt.take(60).ifBlank { "My trip" },
+                summary = state.itinerary?.summary.orEmpty(),
+                draft = state.draft,
+                itinerary = state.itinerary,
+                isStale = state.isStale,
+                createdAtMillis = previous?.createdAtMillis ?: System.currentTimeMillis(),
+                updatedAtMillis = System.currentTimeMillis(),
+            ),
+        )
+    }
+}
+
+/** Explicit "Save trip" action: the same write, with the user's own title. */
+internal fun PlannerViewModel.saveTrip(title: String) {
+    persistActiveTrip(title)
+    _trip.update { it.copy(notice = "Trip saved.") }
+}
+
+/**
+ * Replace the active trip with a saved one.
+ *
+ * Nothing is fetched: the stored plan and its snapshot are restored as they were, so reopening
+ * a trip costs no AI or routing request.
+ */
+internal fun PlannerViewModel.resumeTrip(saved: SavedTrip) {
+    activeTripId = saved.tripId
+    _explore.update { it.copy(draft = saved.draft) }
+    _trip.update { current ->
+        current.copy(
+            draft = saved.draft,
+            itinerary = saved.itinerary,
+            isStale = saved.isStale,
+            error = null,
+            retry = null,
+            localPreview = saved.itinerary?.let { plan ->
+                TripActions.preview(saved.draft, plan)
+            },
+            notice = "Restored \"${saved.title}\".",
+        )
     }
 }
 

@@ -14,6 +14,8 @@ import com.deradoesstuff.wanderlens.data.api.dto.GuideGenerationRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.GuideResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.HealthDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.JournalSummaryRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.JournalSummaryResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.RecommendationRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.RecommendationResponseDto
@@ -185,6 +187,9 @@ class BackendAiRepositoryTest {
         var lastGuideFollowUpRequest: GuideFollowUpRequestDto? = null
         var lastQuestRequest: QuestGenerationRequestDto? = null
         var lastQuestObjective: RequestBody? = null
+        var lastJournalRequest: JournalSummaryRequestDto? = null
+        var journalResponse: Response<JournalSummaryResponseDto> =
+            Response.success(JournalSummaryResponseDto(summary = "A short summary"))
         var questResponse: Response<QuestGenerationResponseDto> =
             Response.success(QuestGenerationResponseDto())
         var questPhotoResponse: Response<PhotoValidationResponseDto> =
@@ -221,6 +226,14 @@ class BackendAiRepositoryTest {
             throwOn?.let { throw it }
             lastQuestObjective = objective
             return questPhotoResponse
+        }
+
+        override suspend fun journalSummarise(
+            body: JournalSummaryRequestDto,
+        ): Response<JournalSummaryResponseDto> {
+            throwOn?.let { throw it }
+            lastJournalRequest = body
+            return journalResponse
         }
     }
 

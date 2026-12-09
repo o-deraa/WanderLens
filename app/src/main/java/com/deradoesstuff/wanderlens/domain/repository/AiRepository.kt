@@ -14,6 +14,7 @@ import com.deradoesstuff.wanderlens.domain.model.GuideAnswer
 import com.deradoesstuff.wanderlens.domain.model.GuideDestination
 import com.deradoesstuff.wanderlens.domain.model.GuideDepth
 import com.deradoesstuff.wanderlens.domain.model.GuideInterest
+import com.deradoesstuff.wanderlens.domain.model.JournalSummary
 import com.deradoesstuff.wanderlens.domain.model.LandmarkMatch
 import com.deradoesstuff.wanderlens.domain.model.PhotoValidation
 import com.deradoesstuff.wanderlens.domain.model.QuestGeneration
@@ -202,5 +203,19 @@ interface AiRepository {
         objectiveDescription: String,
     ): AiResult<PhotoValidation> = AiResult.Failure(
         AiError.Unavailable("Quest photo validation is not supported by this repository."),
+    )
+
+    /**
+     * P9.5: summarise the user's own journal entry.
+     *
+     * Only the caller's text and a language are sent; the instruction is server-controlled. The
+     * summary is an AI opinion about the user's writing and is stored separately from it.
+     */
+    suspend fun summariseJournal(
+        title: String,
+        body: String,
+        language: String = "English",
+    ): AiResult<JournalSummary> = AiResult.Failure(
+        AiError.Unavailable("Journal summarisation is not supported by this repository."),
     )
 }

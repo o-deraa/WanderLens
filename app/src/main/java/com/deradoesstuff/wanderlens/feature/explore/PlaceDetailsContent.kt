@@ -2,6 +2,8 @@ package com.deradoesstuff.wanderlens.feature.explore
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -23,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.Place
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PlaceDetailsContent(
     selectedPlace: Place?,
@@ -32,6 +36,10 @@ fun PlaceDetailsContent(
     onResetRegion: () -> Unit,
     /** Open the Tour Guide for the selected place, the natural action from place details. */
     onGuide: (Place?) -> Unit = {},
+    /** Save this place to the collection (P9.1). Explicit action only. */
+    onSavePlace: (Place) -> Unit = {},
+    /** True when the selected place is already saved, so the button can say so. */
+    isSaved: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -96,8 +104,19 @@ fun PlaceDetailsContent(
             // Place details is where a searched place actually lands, so the guide entry
             // point belongs here too, not only in the empty Explore state.
             if (selectedPlace != null) {
-                OutlinedButton(onClick = { onGuide(selectedPlace) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("Tour Guide · ${selectedPlace.displayTitle}")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { onGuide(selectedPlace) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Tour Guide", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Button(
+                        onClick = { onSavePlace(selectedPlace) },
+                        enabled = !isSaved,
+                    ) {
+                        Text(if (isSaved) "Saved" else "Save")
+                    }
                 }
             }
         }

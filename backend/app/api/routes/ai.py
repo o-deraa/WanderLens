@@ -39,6 +39,7 @@ from app.schemas.recommendations import (
     IntentBasedRecommendationRequest,
     IntentBasedRecommendationResponse,
 )
+from app.schemas.journal import JournalSummaryRequest, JournalSummaryResponse
 from app.schemas.quest import (
     PhotoValidationResponse,
     QuestGenerationRequest,
@@ -71,6 +72,7 @@ from app.services.ai.contract import (
 )
 from app.services.ai.itinerary import ItineraryService
 from app.services.ai.guide import GuideService
+from app.services.ai.journal import JournalService
 from app.services.ai.orchestrator import GroundedOrchestrator
 from app.services.ai.quest import QuestService
 from app.services.ai.recommend import RecommendationService
@@ -713,6 +715,40 @@ async def ai_quests_validate_photo(
     return response.model_copy(
         update={
             "request_id": request_id_of(request),
+            "provider": provider or "gemini",
+            "model": model or response.model,
+            "fallback_used": fallback_used,
+        }
+    )
+
+
+@router.post(
+    "/journal/summarise",
+    response_model=JournalSummaryResponse,
+    summary="Travel journal: summarise the user's own entry (P9.5)",
+)
+async def ai_journal_summarise(
+    payload: JournalSummaryRequest,
+    request: Request,
+    service: AiServiceDep,
+    configured: AiConfiguredDep,
+    provider_router: ProviderRouterDep,
+) -> JournalSummaryResponse:
+    """Summarise one journal entry.
+
+    The instruction is server-controlled, so a client can supply only its own text and a
+    language. The summary is returned separately; it never replaces the original entry.
+    """
+    if not configured:
+        raise ApiError(503, ErrorCode.AI_UNAVAILABLE, _UNAVAILABLE_REASON)
+
+    journal = JournalService(ai_service=service)
+    async with _scope(provider_router):
+        response = await journal.summarise(payload)
+
+    provider, model, fallback_used = _route_metadata(provider_router)
+    return response.model_copy(
+        update={
             "provider": provider or "gemini",
             "model": model or response.model,
             "fallback_used": fallback_used,

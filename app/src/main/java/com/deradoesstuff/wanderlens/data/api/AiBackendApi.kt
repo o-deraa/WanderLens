@@ -15,6 +15,8 @@ import com.deradoesstuff.wanderlens.data.api.dto.QuestGenerationResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.HealthDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.JournalSummaryRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.JournalSummaryResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.LandmarkMatchRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.LandmarkMatchResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.NearbyRestaurantRequestDto
@@ -130,6 +132,12 @@ interface AiBackendApi {
         @Part image: MultipartBody.Part,
         @Part("objective") objective: RequestBody,
     ): Response<PhotoValidationResponseDto>
+
+    /** P9.5: summarise the user's own journal entry. The server owns the instruction. */
+    @POST("api/v1/ai/journal/summarise")
+    suspend fun journalSummarise(
+        @Body body: JournalSummaryRequestDto,
+    ): Response<JournalSummaryResponseDto>
 
     companion object {
         /** Path prefix appended to the resolved base URL. */

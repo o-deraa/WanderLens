@@ -227,4 +227,6 @@ def test_openapi_exposes_all_endpoints() -> None:
         # P8 adventure mode.
         "/api/v1/ai/quests/generate",
         "/api/v1/ai/quests/validate-photo",
+        # P9.5 travel journal summarisation.
+        "/api/v1/ai/journal/summarise",
     }
