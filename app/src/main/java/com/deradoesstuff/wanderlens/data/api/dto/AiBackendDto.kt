@@ -3,6 +3,7 @@ package com.deradoesstuff.wanderlens.data.api.dto
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
 
 /**
  * Wire contracts for the local WanderLens AI backend (`/api/v1`).
@@ -240,4 +241,6 @@ data class ApiErrorDetailDto(
     @SerialName("code") val code: String = "internal_error",
     @SerialName("message") val message: String = "",
     @SerialName("retryable") val retryable: Boolean = false,
+    /** Provider-supplied wait for a rate limit, when one was reported. */
+    @SerialName("details") val details: JsonObject? = null,
 )

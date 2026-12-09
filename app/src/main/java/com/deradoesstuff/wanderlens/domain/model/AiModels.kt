@@ -185,8 +185,17 @@ sealed interface AiError {
     /** Both providers are down, or no credentials are configured. */
     data class Unavailable(val message: String) : AiError
 
-    /** Free-tier quota is exhausted for the active provider(s). */
-    data class QuotaExhausted(val message: String) : AiError
+    /**
+     * Free-tier quota is exhausted, or the provider is rate limiting.
+     *
+     * [retryAfterSeconds] is the provider's own interval when it supplied one. A 429 on a free
+     * tier is usually a per-minute limit, not the day's budget, so the UI must not tell the user
+     * to come back tomorrow when the real wait is seconds.
+     */
+    data class QuotaExhausted(
+        val message: String,
+        val retryAfterSeconds: Int? = null,
+    ) : AiError
 
     /** Backend could not reach any provider in time. */
     data class Timeout(val message: String) : AiError

@@ -26,7 +26,17 @@ logger = logging.getLogger(__name__)
 
 #: Paths governed by the deadline. Only AI generation is slow and unbounded-ish.
 _DEADLINE_PATHS: frozenset[str] = frozenset(
-    {"/api/v1/ai/chat", "/api/v1/ai/structured", "/api/v1/ai/grounded"}
+    {
+        "/api/v1/ai/chat",
+        "/api/v1/ai/structured",
+        "/api/v1/ai/grounded",
+        "/api/v1/ai/recommendations",
+        "/api/v1/ai/itinerary",
+        "/api/v1/ai/vision/analyze",
+        "/api/v1/ai/vision/follow-up",
+        "/api/v1/ai/vision/landmark/match",
+        "/api/v1/ai/vision/restaurants",
+    }
 )
 
 

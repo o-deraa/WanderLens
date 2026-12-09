@@ -8,8 +8,13 @@ import com.deradoesstuff.wanderlens.domain.model.GroundedAnswer
 import com.deradoesstuff.wanderlens.domain.model.Itinerary
 import com.deradoesstuff.wanderlens.domain.model.ItineraryDestination
 import com.deradoesstuff.wanderlens.domain.model.RecommendationResult
+import com.deradoesstuff.wanderlens.domain.model.FollowUpAnswer
+import com.deradoesstuff.wanderlens.domain.model.LandmarkMatch
+import com.deradoesstuff.wanderlens.domain.model.RestaurantSuggestions
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.model.VerifiedPlace
+import com.deradoesstuff.wanderlens.domain.model.VisionAnalysis
+import java.io.File
 
 /**
  * Backend AI access.
@@ -76,4 +81,56 @@ interface AiRepository {
         allowReplacement: Boolean = false,
         recalculateOnly: Boolean = false,
     ): AiResult<Itinerary>
+
+    /**
+     * Travel Lens: analyse one processed image.
+     *
+     * [image] is a temporary, app-private, metadata-free JPEG. It is sent only when the caller
+     * invokes this method, which the UI does exclusively after an explicit Analyze tap and its
+     * disclosure. Nothing is uploaded in the background.
+     */
+    suspend fun analyzeImage(
+        image: File,
+        question: String? = null,
+        mode: String = "auto",
+        targetLanguage: String? = null,
+    ): AiResult<VisionAnalysis>
+
+    /**
+     * P6.7: one follow-up question about the *same* image.
+     *
+     * [history] is this image's bounded transcript only. A new image starts a new session, so
+     * context can never cross images.
+     */
+    suspend fun visionFollowUp(
+        image: File,
+        question: String,
+        mode: String = "auto",
+        history: List<AiMessage> = emptyList(),
+    ): AiResult<FollowUpAnswer>
+
+    /**
+     * P6.4: resolve a landmark name against provider records.
+     *
+     * [location] is only sent when the user explicitly shared it for this action. The result
+     * carries provider candidates or nothing; the model never contributes coordinates.
+     */
+    suspend fun matchLandmark(
+        name: String,
+        alternatives: List<String> = emptyList(),
+        location: GeoPoint? = null,
+        locationLabel: String? = null,
+    ): AiResult<LandmarkMatch>
+
+    /**
+     * P6.5: restaurants that may be relevant to a dish, reusing Smart Explore.
+     *
+     * A listing never states a menu, so no item is claimed to serve the dish.
+     */
+    suspend fun nearbyRestaurants(
+        prompt: String,
+        location: GeoPoint? = null,
+        locationLabel: String? = null,
+        maxResults: Int = 5,
+    ): AiResult<RestaurantSuggestions>
 }

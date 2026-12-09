@@ -499,6 +499,19 @@ class GeminiAiService:
         )
         return turn
 
+    async def generate_multimodal(
+        self, request: MultimodalGenerationRequest
+    ) -> MultimodalGenerationResult:
+        result = await self._provider.generate_multimodal(request)
+        # Image content is never logged: only the shape of the request and token usage.
+        logger.info(
+            "ai.vision model=%s images=%d total_tokens=%s",
+            result.model,
+            len(request.images),
+            result.usage.total_tokens if result.usage else None,
+        )
+        return result
+
 
 class UnavailableAiService:
     """Stand-in used when ``GEMINI_API_KEY`` is absent.
@@ -534,6 +547,11 @@ class UnavailableAiService:
         raise self._error()
 
     async def tool_turn(self, request: ToolTurnRequest) -> ModelTurn:
+        raise self._error()
+
+    async def generate_multimodal(
+        self, request: MultimodalGenerationRequest
+    ) -> MultimodalGenerationResult:
         raise self._error()
 
 

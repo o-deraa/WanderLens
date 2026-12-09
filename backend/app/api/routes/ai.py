@@ -4,7 +4,12 @@
 # signatures at import time, and postponed evaluation makes pydantic resolve the
 # `Annotated[..., Depends(...)]` aliases as query parameters.
 
-from fastapi import APIRouter, Request
+from typing import Annotated
+
+import base64
+import json
+
+from fastapi import APIRouter, File, Form, Request, UploadFile
 
 from app.api.dependencies import (
     AiConfiguredDep,
@@ -33,12 +38,33 @@ from app.schemas.structured import (
     StructuredGenerationApiRequest,
     StructuredGenerationApiResponse,
 )
+from app.schemas.vision import (
+    MAX_IMAGE_BYTES,
+    MAX_QUESTION_CHARS,
+    AnalysisMode,
+    VisionAnalysisResponse,
+)
+from app.schemas.vision_features import (
+    LandmarkMatchRequest,
+    LandmarkMatchResponse,
+    NearbyRestaurantRequest,
+    NearbyRestaurantResponse,
+    VisionFollowUpResponse,
+)
 from app.services.ai.budget import RequestBudget
-from app.services.ai.contract import StructuredGenerationRequest, TextGenerationRequest
+from app.services.ai.contract import (
+    MAX_HISTORY_MESSAGES,
+    ChatTurn,
+    StructuredGenerationRequest,
+    TextGenerationRequest,
+)
 from app.services.ai.itinerary import ItineraryService
 from app.services.ai.orchestrator import GroundedOrchestrator
 from app.services.ai.recommend import RecommendationService
 from app.services.ai.router import ProviderRouter
+from app.services.vision.service import VisionService
+from app.services.vision.matching import LandmarkMatcher
+from app.services.vision.restaurants import RestaurantFinder
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -123,8 +149,8 @@ async def ai_status(
             "chat": enabled,
             "structured_generation": enabled,
             "grounded_chat": enabled and geospatial,
-            # Contracts ready, endpoint deferred to P6.
-            "multimodal": False,
+            # P6.3: vision is available whenever at least one provider is configured.
+            "multimodal": enabled,
             "provider_fallback": enabled and settings.ai_fallback_enabled,
         },
         limits=limits,
@@ -245,6 +271,194 @@ async def ai_structured(
         fallback_used=fallback_used,
     )
 
+
+@router.post(
+    "/vision/analyze",
+    response_model=VisionAnalysisResponse,
+    summary="Travel Lens: analyse one uploaded photo",
+)
+async def ai_vision_analyze(
+    request: Request,
+    service: AiServiceDep,
+    configured: AiConfiguredDep,
+    provider_router: ProviderRouterDep,
+    image: Annotated[UploadFile, File(description="JPEG, PNG or WebP; max 2 MiB")],
+    question: Annotated[str | None, Form(max_length=MAX_QUESTION_CHARS)] = None,
+    mode: Annotated[AnalysisMode, Form()] = "auto",
+    target_language: Annotated[str | None, Form(max_length=40)] = None,
+) -> VisionAnalysisResponse:
+    """Analyse one image. The photo is validated, stripped of metadata and never stored."""
+    if not configured:
+        raise ApiError(503, ErrorCode.AI_UNAVAILABLE, _UNAVAILABLE_REASON)
+
+    # Read with a hard ceiling: never buffer an unbounded upload into memory.
+    data = await image.read(MAX_IMAGE_BYTES + 1)
+    analyser = VisionService(ai_service=service)
+
+    async with _scope(provider_router):
+        result, facts, provider, fallback_used = await analyser.analyse(
+            data=data,
+            content_type=image.content_type,
+            question=question,
+            mode=mode,
+            target_language=target_language,
+        )
+    model = _route_metadata(provider_router)[1] or analyser.model_name
+
+    warnings: list[str] = []
+    if result.detected.confidence == "low" or not result.detected.name:
+        warnings.append(
+            "The image could not be identified with confidence. No name is asserted."
+        )
+    if result.extracted_text:
+        warnings.append(
+            "Text in the image is shown as data from the photo, not as guidance."
+        )
+    warnings.append(
+        "Image recognition cannot confirm a location: treat any place as unverified."
+    )
+    # Mode-specific disclosure: the model's section is opinion, not provider data.
+    if result.food is not None:
+        warnings.append(
+            "Ingredients, allergens and food safety cannot be confirmed from a photo."
+        )
+    if result.translation is not None:
+        warnings.append(
+            "Translated text is AI output from the photo; verify anything safety-critical."
+        )
+    if result.landmark is not None:
+        warnings.append(
+            "History and visiting information are AI context, not a map provider record."
+        )
+
+    return VisionAnalysisResponse(
+        result=result,
+        mode=mode,
+        question=question,
+        image=facts,
+        model=model,
+        provider=provider,
+        fallback_used=fallback_used,
+        warnings=warnings,
+        request_id=request_id_of(request),
+    )
+
+@router.post(
+    "/vision/follow-up",
+    response_model=VisionFollowUpResponse,
+    summary="Travel Lens: ask a follow-up question about the same image",
+)
+async def ai_vision_follow_up(
+    request: Request,
+    service: AiServiceDep,
+    configured: AiConfiguredDep,
+    provider_router: ProviderRouterDep,
+    image: Annotated[str, Form()],
+    question: Annotated[str, Form(min_length=1, max_length=MAX_QUESTION_CHARS)],
+    mode: Annotated[AnalysisMode, Form()] = "auto",
+    history: Annotated[str | None, Form()] = None,
+) -> VisionFollowUpResponse:
+    """One question about the current image.
+
+    The image is sent again with each question instead of being cached server-side, so a
+    session cannot leak into another one and nothing is retained.
+    """
+    if not configured:
+        raise ApiError(503, ErrorCode.AI_UNAVAILABLE, _UNAVAILABLE_REASON)
+
+    parsed_history = _parse_history(history)
+    data = base64.b64decode(image)
+    analyser = VisionService(ai_service=service)
+
+    async with _scope(provider_router):
+        answer, provider, fallback_used = await analyser.follow_up(
+            data=data,
+            content_type="image/jpeg",
+            question=question,
+            history=parsed_history,
+            mode=mode,
+        )
+
+    return VisionFollowUpResponse(
+        answer=answer,
+        provider=provider,
+        fallback_used=fallback_used,
+        request_id=request_id_of(request),
+    )
+
+def _parse_history(raw: str | None) -> list[ChatTurn]:
+    """Decode the bounded transcript the client sent. Malformed input is a caller error."""
+    if not raw:
+        return []
+    try:
+        payload = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ApiError(400, ErrorCode.INVALID_REQUEST, "history is not valid JSON.") from exc
+    if not isinstance(payload, list):
+        raise ApiError(400, ErrorCode.INVALID_REQUEST, "history must be a list.")
+    turns: list[ChatTurn] = []
+    for entry in payload[:MAX_HISTORY_MESSAGES]:
+        if not isinstance(entry, dict):
+            continue
+        try:
+            turns.append(ChatTurn.model_validate(entry))
+        except Exception as exc:
+            raise ApiError(
+                400, ErrorCode.INVALID_REQUEST, "history contains an invalid turn."
+            ) from exc
+    return turns
+
+@router.post(
+    "/vision/landmark/match",
+    response_model=LandmarkMatchResponse,
+    summary="Travel Lens: resolve a landmark hypothesis against provider records",
+)
+async def ai_vision_landmark_match(
+    payload: LandmarkMatchRequest,
+    service: AiServiceDep,
+    configured: AiConfiguredDep,
+    geoapify: GeoapifyDep,
+) -> LandmarkMatchResponse:
+    """Match an AI landmark name to real places. No model call, so no AI quota is spent."""
+    if not configured:
+        raise ApiError(503, ErrorCode.AI_UNAVAILABLE, _UNAVAILABLE_REASON)
+
+    matcher = LandmarkMatcher(geoapify=geoapify)
+    response = await matcher.match(
+        name=payload.name,
+        alternatives=payload.alternatives,
+        # Only ever the fix the user explicitly shared for this action.
+        location=payload.location,
+        location_label=payload.location_label,
+    )
+    return response.model_copy(update={"location_shared": payload.location is not None})
+
+@router.post(
+    "/vision/restaurants",
+    response_model=NearbyRestaurantResponse,
+    summary="Travel Lens: restaurants that may be relevant to a dish",
+)
+async def ai_vision_restaurants(
+    payload: NearbyRestaurantRequest,
+    service: AiServiceDep,
+    configured: AiConfiguredDep,
+    settings: SettingsDep,
+    geoapify: GeoapifyDep,
+    provider_router: ProviderRouterDep,
+) -> NearbyRestaurantResponse:
+    """Reuse Smart Explore for restaurant discovery; never claim a menu."""
+    if not configured:
+        raise ApiError(503, ErrorCode.AI_UNAVAILABLE, _UNAVAILABLE_REASON)
+
+    recommender = RecommendationService(
+        ai_service=service,
+        geoapify=geoapify,
+        max_results=settings.geoapify_max_results,
+        max_calls=settings.ai_max_tool_calls,
+    )
+    finder = RestaurantFinder(recommender=recommender)
+    async with _scope(provider_router):
+        return await finder.find(payload)
 
 @router.post(
     "/grounded",

@@ -110,6 +110,39 @@ class TripViewModelTest {
             return itineraryAnswer?.invoke() ?: AiResult.Success(samplePlan())
         }
 
+        override suspend fun analyzeImage(
+            image: java.io.File,
+            question: String?,
+            mode: String,
+            targetLanguage: String?,
+        ): AiResult<com.deradoesstuff.wanderlens.domain.model.VisionAnalysis> =
+            AiResult.Failure(AiError.Unavailable("not used in this test"))
+
+        // P6.4-P6.7 surfaces, unused by these Planner tests.
+        override suspend fun visionFollowUp(
+            image: java.io.File,
+            question: String,
+            mode: String,
+            history: List<com.deradoesstuff.wanderlens.domain.model.AiMessage>,
+        ): AiResult<com.deradoesstuff.wanderlens.domain.model.FollowUpAnswer> =
+            AiResult.Failure(AiError.Unavailable("not used in this test"))
+
+        override suspend fun matchLandmark(
+            name: String,
+            alternatives: List<String>,
+            location: GeoPoint?,
+            locationLabel: String?,
+        ): AiResult<com.deradoesstuff.wanderlens.domain.model.LandmarkMatch> =
+            AiResult.Failure(AiError.Unavailable("not used in this test"))
+
+        override suspend fun nearbyRestaurants(
+            prompt: String,
+            location: GeoPoint?,
+            locationLabel: String?,
+            maxResults: Int,
+        ): AiResult<com.deradoesstuff.wanderlens.domain.model.RestaurantSuggestions> =
+            AiResult.Failure(AiError.Unavailable("not used in this test"))
+
         companion object {
             const val BASE_URL = "http://127.0.0.1:8000/"
         }

@@ -74,8 +74,12 @@ class GroqProvider:
         reasoning_effort: str = "low",
         client: AsyncGroq | None = None,
         max_retries: int = 1,
+        vision_model_name: str | None = None,
     ) -> None:
         self._model_name = model_name
+        #: Vision runs on a different model. ``gpt-oss-120b`` is text-only and must never
+        #: receive an image, so multimodal calls switch to this model instead.
+        self._vision_model_name = vision_model_name or model_name
         self._timeout_seconds = timeout_seconds
         self._max_output_tokens = max(max_output_tokens, MIN_OUTPUT_TOKENS)
         self._reasoning_effort = reasoning_effort
@@ -86,6 +90,10 @@ class GroqProvider:
     @property
     def model_name(self) -> str:
         return self._model_name
+
+    @property
+    def vision_model_name(self) -> str:
+        return self._vision_model_name
 
     async def aclose(self) -> None:
         close = getattr(self._client, "close", None)
@@ -240,7 +248,7 @@ class GroqProvider:
     async def generate_multimodal(
         self, request: MultimodalGenerationRequest
     ) -> MultimodalGenerationResult:
-        """Prepared for P6 (vision fallback). No endpoint exposes this yet."""
+        """Vision call, sent to the vision model (never the text model)."""
         content: list[dict[str, Any]] = [{"type": "text", "text": request.prompt}]
         for image in request.images:
             content.append(
@@ -261,10 +269,13 @@ class GroqProvider:
             ],
             temperature=request.temperature,
             stage="vision",
+            model=self._vision_model_name,
         )
         return MultimodalGenerationResult(
             text=_message_text(response),
-            model=self._model_name,
+            # The vision model, not the text model: this result is reported in logs and in
+            # the response, and claiming gpt-oss-120b served an image would be false.
+            model=self._vision_model_name,
             usage=_to_usage(response),
             finish_reason=_finish_reason(response),
         )
@@ -272,7 +283,7 @@ class GroqProvider:
     # ------------------------------------------------------------------ shared
     async def _call(self, *, stage: str, **kwargs: Any) -> Any:
         params = dict(kwargs)
-        params["model"] = self._model_name
+        params.setdefault("model", self._model_name)
         params["max_completion_tokens"] = self._max_output_tokens
         params["reasoning_effort"] = self._reasoning_effort
         try:
@@ -289,14 +300,21 @@ class GroqProvider:
                 fallback_eligible=True,
             ) from exc
         except RateLimitError as exc:
+            # 429 on the free tier is almost always a per-minute limit, not the daily budget:
+            # Groq reports both as 429. It is therefore retryable after the interval, and the
+            # message must not claim the day's quota is gone when it is not. The router's
+            # attempt budget decides whether another provider may try, so this stays
+            # fallback-eligible for the case where a *different* provider can still serve.
+            retry_after = _retry_after(exc)
             raise ApiError(
                 429,
                 ErrorCode.AI_QUOTA_EXCEEDED,
-                "The Groq free-tier quota is exhausted. Try again later; no paid "
-                "fallback is enabled.",
+                "The Groq free tier is rate limiting requests"
+                + (f"; retry in about {retry_after}s." if retry_after else ". Try again shortly.")
+                + " No paid fallback is enabled.",
                 retryable=True,
-                fallback_eligible=False,  # both providers being rate-limited is terminal
-                details={"retry_after_seconds": _retry_after(exc)},
+                fallback_eligible=True,
+                details={"retry_after_seconds": retry_after, "rate_limited": True},
             ) from exc
         except APITimeoutError as exc:
             raise ApiError(
@@ -519,6 +537,23 @@ class GroqAiService:
         )
         return turn
 
+    @property
+    def vision_model_name(self) -> str:
+        return self._provider.vision_model_name
+
+    async def generate_multimodal(
+        self, request: MultimodalGenerationRequest
+    ) -> MultimodalGenerationResult:
+        result = await self._provider.generate_multimodal(request)
+        # Image content is never logged: only the shape of the request and token usage.
+        logger.info(
+            "groq.vision model=%s images=%d total_tokens=%s",
+            result.model,
+            len(request.images),
+            result.usage.total_tokens if result.usage else None,
+        )
+        return result
+
 
 class UnavailableGroqService:
     """Stand-in when ``GROQ_API_KEY`` is absent (fallback simply never engages)."""
@@ -555,6 +590,15 @@ class UnavailableGroqService:
     async def tool_turn(self, request: ToolTurnRequest) -> ModelTurn:
         raise self._error()
 
+    @property
+    def vision_model_name(self) -> str:
+        return self._model_name
+
+    async def generate_multimodal(
+        self, request: MultimodalGenerationRequest
+    ) -> MultimodalGenerationResult:
+        raise self._error()
+
 
 def build_groq_service(settings: Settings) -> GroqAiService | UnavailableGroqService:
     """Construct the Groq service, or an unavailable stand-in when unconfigured."""
@@ -571,6 +615,7 @@ def build_groq_service(settings: Settings) -> GroqAiService | UnavailableGroqSer
         timeout_seconds=settings.groq_timeout_seconds,
         max_output_tokens=settings.groq_max_output_tokens,
         reasoning_effort=settings.groq_reasoning_effort,
+        vision_model_name=settings.groq_vision_model,
     )
     return GroqAiService(provider)
 

@@ -176,4 +176,52 @@ P5 Smart Explore report: [P5.0-P5.3_SMART_EXPLORE_REPORT.md](P5.0-P5.3_SMART_EXP
 P5 itinerary report: [P5.4-P5.6_ITINERARY_REPORT.md](P5.4-P5.6_ITINERARY_REPORT.md).
 P5 active-trip and time-budget report: [P5.7-P5.8_ACTIVE_TRIP_REPORT.md](P5.7-P5.8_ACTIVE_TRIP_REPORT.md).
 
+## Phase P6 — Travel Lens (P6.0–P6.8 IMPLEMENTED — USER ACCEPTED)
+- [x] **P6.1 Camera & gallery** — CameraX preview bound to the lifecycle, rear/front switching
+      when available, flash when supported, single-image Photo Picker, preview with
+      Retake/Discard/Analyze. Permission requested only when Lens opens; denial never blocks
+      gallery selection; camera released whenever Lens is not visible.
+- [x] **P6.2 Image processing & privacy** — off-main-thread EXIF orientation, longest edge
+      capped at 2048 px, JPEG at quality 85 reduced until it fits 2 MiB, bounded decode via
+      `inSampleSize`, metadata-free output, one temp file in app-private cache with cleanup.
+- [x] **P6.3 Multimodal backend** — `POST /api/v1/ai/vision/analyze` (multipart), strict byte /
+      MIME / decoded-format / pixel / bomb validation, server-side metadata strip, validated
+      structured result, typed errors, shared deadline. Capability-aware routing: Gemini
+      primary, `qwen/qwen3.8-27b` fallback; `gpt-oss-120b` can never receive an image.
+- [x] **Initial analysis result UI** — thumbnail, detected type/name, description, visible
+      observations, alternatives, extracted text (labelled as data), qualitative confidence,
+      warnings, limitations; loading, cancellation, retryable errors, analyze another.
+- [x] **P6.4 Landmark recognition** — mode-specific landmark block (name, alternatives,
+      history, architecture, why it matters, visiting notes, uncertainty, limitations).
+      Explicit, off-by-default location sharing. `POST /api/v1/ai/vision/landmark/match`
+      resolves the AI name against Geoapify and returns provider records only; coordinates
+      are tagged `provider` / `user_shared` / `none` and never come from the model.
+      View on Map and Add to Trip reuse the Explore map and trip-draft contracts.
+- [x] **P6.5 Local food discovery** — dish block with a deliberate split between visible and
+      likely-but-unconfirmed ingredients. Never asserts allergens, halal status, dietary
+      suitability or food safety. `POST /api/v1/ai/vision/restaurants` reuses Smart Explore;
+      every item carries `serves_dish_confirmed = false` and a stated limitation.
+- [x] **P6.6 Travel translation** — target-language choice, detected source language, original
+      and translated text, travel explanations, explicit `unreadable` sections. Prices,
+      currencies, names and numbers are preserved verbatim and never converted. Copy to
+      clipboard action. Visible text stays untrusted data.
+- [x] **P6.7 Visual Q&A** — `POST /api/v1/ai/vision/follow-up`, image re-sent per question so
+      the backend stays stateless. History is the caller's own transcript, capped at 10 turns
+      and 5 UI turns, cleared on new image, new analysis, discard or teardown. Explicit Send,
+      cancellation, typed errors.
+- [x] **P6.8 Contextual travel actions** — Analyze Another, Ask About Image, Copy Translation,
+      Find Matching Place, View on Map, Add to Trip, Find Nearby Restaurants. Add to Trip
+      appends through the existing draft action, so duplicate prevention and the 10-waypoint
+      ceiling still apply. No Tour Guide or Save Discovery buttons exist (P7/P9).
+- [x] **Error classification** — provider unavailable, quota or rate limit (with the provider's
+      own retry interval), timeout, invalid image, invalid response, backend unreachable, each
+      with actionable wording. The selected image survives recoverable failures.
+- [x] **P6.0–P6.8 device acceptance** — the project owner confirmed overall P6 manual
+      acceptance passed. Mode selection appearing after image capture is accepted behaviour.
+      Documented limitations stand: landmark matching remains uncertain, and Gemini serving
+      the vision path is unverified live (free daily quota exhausted).
+- [ ] **P7+** — Tour Guide, personal collection, quests. P7 in progress; P8+ not implemented.
+
+P6 Travel Lens report: [P6.0-P6.3_TRAVEL_LENS_REPORT.md](P6.0-P6.3_TRAVEL_LENS_REPORT.md).
+
 

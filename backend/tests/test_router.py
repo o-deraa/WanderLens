@@ -239,9 +239,63 @@ async def test_both_providers_failing_returns_terminal_error() -> None:
         async with router.request_scope():
             await router.generate_text(_request())
 
-    assert excinfo.value.code == ErrorCode.AI_PROVIDERS_UNAVAILABLE
+    # The last real failure is reported, not a generic "unavailable": the client needs the
+    # category to show an actionable message.
+    assert excinfo.value.code == ErrorCode.AI_PROVIDER_ERROR
     assert excinfo.value.details["attempts"] == ["gemini", "groq"]
 
+
+async def test_terminal_error_keeps_the_rate_limit_category() -> None:
+    """Regression: a 429 from the fallback was reported as "providers unavailable".
+
+    Live symptom: analysing a food photo showed "Image analysis is unavailable right now"
+    while the real cause was Groq's per-minute rate limit.
+    """
+    quota = ApiError(
+        429,
+        ErrorCode.AI_QUOTA_EXCEEDED,
+        "rate limited",
+        retryable=True,
+        fallback_eligible=True,
+    )
+    primary = StubService("gemini", "gemini-3.8-flash", [quota] * 4)
+    fallback = StubService("groq", "qwen/qwen3.8-27b", [quota] * 4)
+    router = _router(primary, fallback)
+
+    with pytest.raises(ApiError) as excinfo:
+        async with router.request_scope():
+            await router.generate_text(_request())
+
+    assert excinfo.value.code == ErrorCode.AI_QUOTA_EXCEEDED
+    assert excinfo.value.status_code == 429
+    assert excinfo.value.details["attempts"] == ["gemini", "groq"]
+
+async def test_all_circuits_open_is_reported_as_a_wait_not_a_fault() -> None:
+    """Regression: both breakers open surfaced as a generic provider error.
+
+    Live symptom: the app showed "The analysis service had a problem" with no hint that
+    retrying would work, while the real cause was a cooldown with a known remaining time.
+    """
+    store = _store()
+    breaker = CircuitBreaker(store, threshold=1, cooldown_seconds=120)
+    breaker.record_failure("gemini", failure_kind=ErrorCode.AI_QUOTA_EXCEEDED)
+    breaker.record_failure("groq", failure_kind=ErrorCode.AI_QUOTA_EXCEEDED)
+    transient = _error(ErrorCode.AI_PROVIDER_ERROR)
+    router = _router(
+        StubService("gemini", "gemini-3.8-flash", [transient] * 4),
+        StubService("groq", "qwen/qwen3.8-27b", [transient] * 4),
+        store=store,
+    )
+
+    with pytest.raises(ApiError) as excinfo:
+        async with router.request_scope():
+            await router.generate_text(_request())
+
+    # A wait, carrying the breaker's remaining cooldown.
+    assert excinfo.value.code == ErrorCode.AI_QUOTA_EXCEEDED
+    assert excinfo.value.status_code == 429
+    assert excinfo.value.details["retry_after_seconds"] is not None
+    assert excinfo.value.details["all_cooling_down"] is True
 
 async def test_missing_fallback_is_skipped() -> None:
     transient = _error(ErrorCode.AI_PROVIDER_ERROR)
@@ -302,9 +356,12 @@ async def test_pinned_provider_is_kept_across_tool_turns() -> None:
 def test_capability_declarations() -> None:
     assert supports("gemini", Capability.TOOL_CALLING)
     assert supports("groq", Capability.STRUCTURED)
-    # Vision fallback is deferred to P6 and must not be advertised.
-    assert not supports("groq", Capability.VISION)
-    assert "vision" not in capabilities_of("groq")
+    # P6: Groq serves vision on a separate model (qwen), declared here.
+    assert supports("groq", Capability.VISION)
+    assert supports("gemini", Capability.VISION)
+    assert "vision" in capabilities_of("groq")
+    # An unknown provider never claims a capability.
+    assert not supports("unknown-provider", Capability.VISION)
 
 
 async def test_provider_without_capability_is_not_used() -> None:

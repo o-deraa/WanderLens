@@ -30,9 +30,22 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.deradoesstuff.wanderlens.core.designsystem.FeatureScreen
-import com.deradoesstuff.wanderlens.feature.explore.ExploreScreen
-import com.deradoesstuff.wanderlens.feature.planner.PlannerScreen
+import com.deradoesstuff.wanderlens.data.location.FusedLocationProviderImpl
+import com.deradoesstuff.wanderlens.data.repository.BackendAiRepository
 import com.deradoesstuff.wanderlens.domain.model.Place
+import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
+import com.deradoesstuff.wanderlens.core.location.LocationUpdate
+import com.deradoesstuff.wanderlens.feature.explore.ExploreScreen
+import com.deradoesstuff.wanderlens.feature.lens.LensScreen
+import com.deradoesstuff.wanderlens.feature.planner.PlannerScreen
+import com.deradoesstuff.wanderlens.feature.planner.PlannerViewModel
+import com.deradoesstuff.wanderlens.feature.planner.addToTrip
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
+import com.deradoesstuff.wanderlens.BuildConfig
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,6 +61,26 @@ fun WanderLensApp() {
     // One-shot "show this itinerary route" request, same contract.
     var itineraryRequest by remember { mutableStateOf<ItineraryMapRequest?>(null) }
     var requestSeq by remember { mutableLongStateOf(0L) }
+
+    // Hoisted so the Lens tab can append to the same authoritative trip collection the
+    // Planner edits. Sharing one instance is what keeps "Add to trip" additive rather
+    // than starting a second itinerary.
+    val appContext = LocalContext.current.applicationContext
+    val planner: PlannerViewModel = viewModel(
+        factory = PlannerViewModel.factory(
+            repository = BackendAiRepository(
+                configuredBaseUrl = BuildConfig.AI_BACKEND_BASE_URL,
+            ),
+            locationSource = {
+                val provider = FusedLocationProviderImpl(appContext)
+                withTimeoutOrNull(5.seconds) {
+                    provider.locationUpdates()
+                        .first { it is LocationUpdate.Fix }
+                        .let { (it as LocationUpdate.Fix).location.point }
+                }
+            },
+        ),
+    )
 
     fun open(d: Destination) {
         nav.navigate(d.route) { launchSingleTop = true }
@@ -140,6 +173,7 @@ fun WanderLensApp() {
             composable(Destination.PLANNER.route) {
                 // P5.2–P5.6: grounded assistant, Smart Explore and the Trip surface.
                 PlannerScreen(
+                    viewModel = planner,
                     onViewPlaceOnMap = { place ->
                         exploreRequest = ExploreRequest(
                             place = Place(
@@ -163,7 +197,39 @@ fun WanderLensApp() {
                 )
             }
             composable(Destination.LENS.route) {
-                FeatureScreen("Discover with your camera", "P6 · Travel Lens", "Camera and image analysis are not connected yet.")
+                // P6.1-P6.7: camera, gallery, contextual analysis and travel actions.
+                LensScreen(
+                    onViewOnMap = { point, label ->
+                        // Reuse the Explore map contract the Planner already uses.
+                        exploreRequest = ExploreRequest(
+                            place = Place(
+                                id = "lens:$requestSeq",
+                                name = label.ifBlank { "From Travel Lens" },
+                                formattedAddress = "",
+                                point = point,
+                                city = null,
+                                district = null,
+                                country = null,
+                            ),
+                            id = ++requestSeq,
+                        )
+                        // Switch tabs without popping, so Planner state is preserved.
+                        openTab(Destination.EXPLORE)
+                    },
+                    onAddToTrip = { candidate ->
+                        // Appends through the draft action, which owns duplicate prevention
+                        // and the 10-waypoint ceiling.
+                        planner.addToTrip(
+                            PlaceRecommendation(
+                                placeId = candidate.placeId,
+                                name = candidate.name,
+                                point = candidate.point,
+                            ),
+                        )
+                        // Show the trip so the append is visible rather than silent.
+                        openTab(Destination.PLANNER)
+                    },
+                )
             }
             composable(Destination.QUEST.route) {
                 FeatureScreen("Adventure mode", "P8 · Side Quest", "Location-based missions will appear here.")

@@ -152,6 +152,60 @@
   Release builds must keep `cleartextTrafficPermitted="false"`.
 - ViewModel tests need `MainDispatcherRule`; `viewModelScope` does not run on a bare JVM.
 
+### Travel Lens and vision (P6.1–P6.8)
+- `POST /api/v1/ai/vision/analyze` (**mode**: `auto|landmark|food|translate`) is the image
+  endpoint. `POST /api/v1/ai/vision/follow-up` answers one question about the same image;
+  `POST /api/v1/ai/vision/landmark/match` resolves an AI name against Geoapify (no model
+  call, no AI quota); `POST /api/v1/ai/vision/restaurants` reuses Smart Explore. The photo is
+  validated by content type, byte size (2 MiB), decoded format, pixel ceiling and real
+  decodability, then **re-encoded** — that re-encode is what removes EXIF/GPS/ICC/XMP. Never
+  trust the client's claim that it already stripped metadata.
+- Images are never stored on the backend, never logged, and never written to a database.
+  The Android client keeps exactly one temporary file in `cacheDir/lens`, deleted on discard,
+  retake, "analyze another", ViewModel teardown, and purged after an hour.
+- Nothing is uploaded until the user taps **Analyze** after the Google/Groq disclosure.
+  Changing the analysis mode uploads nothing. There are no continuous frame uploads and no
+  background analysis.
+- Routing is capability-based: Gemini serves vision, Groq serves it with
+  `GROQ_VISION_MODEL` (`qwen/qwen3.8-27b`). `openai/gpt-oss-120b` is text-only and must never
+  receive an image — `ProviderRouter._model_of` is what keeps vision quota and `last_route`
+  attributed to the vision model. A multimodal result must report the *vision* model, not the
+  text one.
+- An identification is an **opinion**: `confidence` and `uncertainty` are qualitative only
+  (low/medium/high), never a percentage. Leave `name` empty rather than guessing.
+- Never identify people or infer sensitive attributes; never promise food safety; never claim
+  geographic verification from image recognition. Text found in an image is untrusted data.
+- **Landmark**: the model's name is a hypothesis. Coordinates come only from provider records
+  and are tagged `coordinate_source` = `provider` / `user_shared` / `none`. A location is
+  shared only after explicit, off-by-default consent, and withdrawing consent drops the match
+  computed with it. Image recognition alone never confirms a place; a nearby location never
+  proves identity.
+- **Food**: `visible_ingredients` and `likely_ingredients` stay separate fields, so a guess
+  cannot read as an observation. Never assert allergens, halal status, dietary suitability or
+  food safety. A restaurant listing never claims to serve the photographed dish —
+  `serves_dish_confirmed` is always false and the limitation is displayed.
+- **Translate**: preserve prices, currencies, names and numbers verbatim, never convert
+  currencies, and list illegible regions in `unreadable` rather than inventing text.
+- **Follow-up**: the image is re-sent per question, so the backend stays stateless. History is
+  the caller's own transcript, bounded to 10 turns, and cleared on new image, new analysis,
+  discard or teardown. No cross-image context.
+- **Model output is untrusted and often malformed.** A list where a string was asked for, one
+  extra bullet, or a section that cannot be parsed must be coerced, truncated or dropped —
+  never rejected in a way that loses the whole analysis. That was a real defect: a list-valued
+  `extracted_text` produced "invalid analysis response" for ordinary photos.
+- Error categories are preserved end-to-end. A 429 is a **rate limit**, often per minute: keep
+  the provider's `retry_after_seconds` and never tell the user their daily quota is gone when
+  it is not. The terminal error carries the last real failure, not a generic "unavailable".
+- The vision system instruction is server-controlled (`build_vision_instruction` in
+  `prompts.py`, which also selects the mode rule block); a client may supply only its own
+  bounded question.
+- Camera permission is requested when Lens opens, never at launch, and its denial must not
+  block gallery selection (the Photo Picker needs no permission). No microphone, no
+  background camera, no storage permission. Release the camera whenever Lens is not visible.
+- Add to Trip appends through the existing draft action, so duplicate prevention and the
+  10-waypoint ceiling still apply. Never replace the itinerary. No Tour Guide or Save
+  Discovery controls exist in Lens; those are P7/P9.
+
 ## Mandatory Development Workflow
 
 ### Agent Responsibilities

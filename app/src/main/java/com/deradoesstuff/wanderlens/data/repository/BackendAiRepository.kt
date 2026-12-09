@@ -5,6 +5,7 @@ import com.deradoesstuff.wanderlens.data.api.AiBackendClientFactory
 import com.deradoesstuff.wanderlens.data.api.AiBackendEndpoints
 import com.deradoesstuff.wanderlens.data.api.dto.AiStatusDto
 import com.deradoesstuff.wanderlens.data.api.dto.ApiErrorBodyDto
+import com.deradoesstuff.wanderlens.data.api.dto.ApiErrorDetailDto
 import com.deradoesstuff.wanderlens.data.api.dto.ChatRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.ChatTurnDto
 import com.deradoesstuff.wanderlens.data.api.dto.ConversationContextDto
@@ -18,6 +19,11 @@ import com.deradoesstuff.wanderlens.data.api.dto.ItineraryLegDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryStopDto
+import com.deradoesstuff.wanderlens.data.api.dto.LandmarkMatchRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.LandmarkMatchResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.NearbyRestaurantRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.NearbyRestaurantResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.VisionFollowUpResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.PlaceRecommendationDto
 import com.deradoesstuff.wanderlens.data.api.dto.ProviderStateDto
 import com.deradoesstuff.wanderlens.data.api.dto.RecommendationRequestDto
@@ -28,7 +34,18 @@ import com.deradoesstuff.wanderlens.data.api.dto.TokenUsageDto
 import com.deradoesstuff.wanderlens.data.api.dto.ToolCallReportDto
 import com.deradoesstuff.wanderlens.data.api.dto.TravelIntentDto
 import com.deradoesstuff.wanderlens.data.api.dto.VerifiedPlaceDto
+import com.deradoesstuff.wanderlens.data.api.dto.VisionAnalysisResponseDto
 import com.deradoesstuff.wanderlens.domain.model.AiError
+import com.deradoesstuff.wanderlens.domain.model.CoordinateSource
+import com.deradoesstuff.wanderlens.domain.model.FollowUpAnswer
+import com.deradoesstuff.wanderlens.domain.model.FoodSection
+import com.deradoesstuff.wanderlens.domain.model.LandmarkCandidate
+import com.deradoesstuff.wanderlens.domain.model.LandmarkMatch
+import com.deradoesstuff.wanderlens.domain.model.LandmarkSection
+import com.deradoesstuff.wanderlens.domain.model.NearbyRestaurant
+import com.deradoesstuff.wanderlens.domain.model.ResolvedMode
+import com.deradoesstuff.wanderlens.domain.model.RestaurantSuggestions
+import com.deradoesstuff.wanderlens.domain.model.TranslationSection
 import com.deradoesstuff.wanderlens.domain.model.AiGrounding
 import com.deradoesstuff.wanderlens.domain.model.AiMessage
 import com.deradoesstuff.wanderlens.domain.model.AiProvider
@@ -40,6 +57,8 @@ import com.deradoesstuff.wanderlens.domain.model.AiStatus
 import com.deradoesstuff.wanderlens.domain.model.AiToolCall
 import com.deradoesstuff.wanderlens.domain.model.AiUsage
 import com.deradoesstuff.wanderlens.domain.model.AreaOrigin
+import com.deradoesstuff.wanderlens.domain.model.AnalysisConfidence
+import com.deradoesstuff.wanderlens.domain.model.DetectedObject
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.GroundedAnswer
 import com.deradoesstuff.wanderlens.domain.model.InferredAttributes
@@ -59,7 +78,9 @@ import com.deradoesstuff.wanderlens.domain.model.TravelIntent
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.model.VerifiedAttributes
 import com.deradoesstuff.wanderlens.domain.model.VerifiedPlace
+import com.deradoesstuff.wanderlens.domain.model.VisionAnalysis
 import com.deradoesstuff.wanderlens.domain.repository.AiRepository
+import java.io.File
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
@@ -69,6 +90,10 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.ResponseBody
 
 /**
@@ -248,6 +273,126 @@ class BackendAiRepository(
         }
     }
 
+    override suspend fun analyzeImage(
+        image: File,
+        question: String?,
+        mode: String,
+        targetLanguage: String?,
+    ): AiResult<VisionAnalysis> = safeCall { api ->
+        if (!image.exists() || image.length() == 0L) {
+            return@safeCall AiResult.Failure(
+                AiError.InvalidRequest("The image could not be read, so nothing was uploaded."),
+            )
+        }
+        val body = image.asRequestBody("image/jpeg".toMediaType())
+        val part = MultipartBody.Part.createFormData("image", image.name, body)
+        // Only the caller's own words, bounded; the backend owns the analysis instruction.
+        val questionPart = question?.trim()?.takeIf { it.isNotEmpty() }
+            ?.toRequestBody("text/plain".toMediaType())
+        val modePart = mode.toRequestBody("text/plain".toMediaType())
+        val languagePart = targetLanguage?.trim()?.takeIf { it.isNotEmpty() }
+            ?.toRequestBody("text/plain".toMediaType())
+
+        val response = api.analyzeImage(part, questionPart, modePart, languagePart)
+        val payload = response.body()
+        if (response.isSuccessful && payload != null) {
+            AiResult.Success(mapVision(payload))
+        } else if (response.isSuccessful) {
+            AiResult.Failure(AiError.MalformedResponse("Empty analysis response."))
+        } else {
+            AiResult.Failure(mapHttpError(response.code(), response.errorBody()))
+        }
+    }
+
+    override suspend fun visionFollowUp(
+        image: File,
+        question: String,
+        mode: String,
+        history: List<AiMessage>,
+    ): AiResult<FollowUpAnswer> = safeCall { api ->
+        if (!image.exists() || image.length() == 0L) {
+            return@safeCall AiResult.Failure(
+                AiError.InvalidRequest("The image could not be read, so nothing was sent."),
+            )
+        }
+        val imagePart = image.asRequestBody("image/jpeg".toMediaType())
+        // Only finished assistant turns are context; errors are never replayed.
+        val transcript = history
+            .filter { it.text.isNotBlank() && !it.isError }
+            .takeLast(MAX_HISTORY_MESSAGES)
+            .map { message ->
+                mapOf(
+                    "role" to if (message.role == AiRole.USER) "user" else "model",
+                    "text" to message.text,
+                )
+            }
+        val historyJson = AiBackendClientFactory.json.encodeToString(transcript)
+
+        val response = api.visionFollowUp(
+            image = imagePart,
+            question = question.toRequestBody("text/plain".toMediaType()),
+            mode = mode.toRequestBody("text/plain".toMediaType()),
+            history = historyJson.toRequestBody("text/plain".toMediaType()),
+        )
+        val payload = response.body()
+        if (response.isSuccessful && payload != null) {
+            AiResult.Success(mapFollowUp(payload))
+        } else if (response.isSuccessful) {
+            AiResult.Failure(AiError.MalformedResponse("Empty answer."))
+        } else {
+            AiResult.Failure(mapHttpError(response.code(), response.errorBody()))
+        }
+    }
+
+    override suspend fun matchLandmark(
+        name: String,
+        alternatives: List<String>,
+        location: GeoPoint?,
+        locationLabel: String?,
+    ): AiResult<LandmarkMatch> = safeCall { api ->
+        val response = api.matchLandmark(
+            LandmarkMatchRequestDto(
+                name = name,
+                alternatives = alternatives,
+                // Only coordinates the user explicitly chose to share for this action.
+                location = location?.let { GeoPointDto(it.latitude, it.longitude) },
+                locationLabel = locationLabel,
+            ),
+        )
+        val payload = response.body()
+        if (response.isSuccessful && payload != null) {
+            AiResult.Success(mapLandmarkMatch(payload))
+        } else if (response.isSuccessful) {
+            AiResult.Failure(AiError.MalformedResponse("Empty match response."))
+        } else {
+            AiResult.Failure(mapHttpError(response.code(), response.errorBody()))
+        }
+    }
+
+    override suspend fun nearbyRestaurants(
+        prompt: String,
+        location: GeoPoint?,
+        locationLabel: String?,
+        maxResults: Int,
+    ): AiResult<RestaurantSuggestions> = safeCall { api ->
+        val response = api.nearbyRestaurants(
+            NearbyRestaurantRequestDto(
+                prompt = prompt,
+                location = location?.let { GeoPointDto(it.latitude, it.longitude) },
+                locationLabel = locationLabel,
+                maxResults = maxResults,
+            ),
+        )
+        val payload = response.body()
+        if (response.isSuccessful && payload != null) {
+            AiResult.Success(mapRestaurants(payload))
+        } else if (response.isSuccessful) {
+            AiResult.Failure(AiError.MalformedResponse("Empty restaurant response."))
+        } else {
+            AiResult.Failure(mapHttpError(response.code(), response.errorBody()))
+        }
+    }
+
     // ------------------------------------------------------------------ internals
     private suspend fun defaultProbe(baseUrl: String): Boolean = try {
         val response = apiFactory(baseUrl).health()
@@ -305,7 +450,10 @@ class BackendAiRepository(
 
         return when {
             backendCode == "ai_quota_exceeded" || backendCode == "ai_request_budget_exhausted" ->
-                AiError.QuotaExhausted(message)
+                AiError.QuotaExhausted(
+                    message,
+                    retryAfterSeconds = envelope.error.retryAfterSeconds(),
+                )
 
             backendCode == "ai_providers_unavailable" || backendCode == "ai_unavailable" ->
                 AiError.Unavailable(message)
@@ -320,7 +468,10 @@ class BackendAiRepository(
 
             backendCode == "invalid_request" -> AiError.InvalidRequest(message)
 
-            code == 429 -> AiError.QuotaExhausted(message)
+            code == 429 -> AiError.QuotaExhausted(
+                message,
+                retryAfterSeconds = envelope?.error?.retryAfterSeconds(),
+            )
             code == 503 -> AiError.Unavailable(message)
             code == 504 -> AiError.Timeout(message)
             code >= 500 -> AiError.ProviderError(message, retryable = true)
@@ -338,6 +489,14 @@ class BackendAiRepository(
     } catch (e: Exception) {
         null
     }
+
+    /** The provider's own wait for a rate limit, when the envelope carried one. */
+    private fun ApiErrorDetailDto.retryAfterSeconds(): Int? =
+        (details?.get("retry_after_seconds") as? JsonPrimitive)
+            ?.contentOrNull
+            ?.toDoubleOrNull()
+            ?.toInt()
+            ?.takeIf { it > 0 }
 
     private fun List<AiMessage>.toWireHistory(): List<ChatTurnDto> =
         // Only finished assistant turns are valid context; errors are never replayed.
@@ -518,6 +677,105 @@ internal fun PlaceRecommendationDto.toDomain(): PlaceRecommendation = PlaceRecom
     distanceMeters = distanceMeters,
     attribution = attribution,
 )
+
+// ------------------------------------------------------------- Vision mapping
+internal fun mapVision(dto: VisionAnalysisResponseDto): VisionAnalysis = VisionAnalysis(
+    detected = DetectedObject(
+        type = dto.result.detected.type,
+        name = dto.result.detected.name,
+        confidence = AnalysisConfidence.from(dto.result.detected.confidence),
+        alternatives = dto.result.detected.alternatives,
+    ),
+    description = dto.result.description,
+    observations = dto.result.observations,
+    extractedText = dto.result.extractedText,
+    uncertainty = AnalysisConfidence.from(dto.result.uncertainty),
+    limitations = dto.result.limitations,
+    // Server-computed facts only; the model never authored these.
+    imageFacts = dto.image.mapValues { (_, value) -> value.toString().trim('"') },
+    warnings = dto.warnings,
+    requestId = dto.requestId,
+    resolvedMode = ResolvedMode.from(dto.result.resolvedMode),
+    landmark = dto.result.landmark?.let { section ->
+        LandmarkSection(
+            name = section.name,
+            alternatives = section.alternatives,
+            historicalContext = section.historicalContext,
+            architecturalCharacteristics = section.architecturalCharacteristics,
+            whyInteresting = section.whyInteresting,
+            visitingInformation = section.visitingInformation,
+            uncertainty = AnalysisConfidence.from(section.uncertainty),
+            limitations = section.limitations,
+        )
+    },
+    food = dto.result.food?.let { section ->
+        FoodSection(
+            dishName = section.dishName,
+            alternatives = section.alternatives,
+            origin = section.origin,
+            description = section.description,
+            flavourProfile = section.flavourProfile,
+            visibleIngredients = section.visibleIngredients,
+            likelyIngredients = section.likelyIngredients,
+            culturalContext = section.culturalContext,
+            uncertainty = AnalysisConfidence.from(section.uncertainty),
+            limitations = section.limitations,
+        )
+    },
+    translation = dto.result.translation?.let { section ->
+        TranslationSection(
+            sourceLanguage = section.sourceLanguage,
+            targetLanguage = section.targetLanguage,
+            originalText = section.originalText,
+            translatedText = section.translatedText,
+            explanations = section.explanations,
+            unreadable = section.unreadable,
+            uncertainty = AnalysisConfidence.from(section.uncertainty),
+            limitations = section.limitations,
+        )
+    },
+)
+
+internal fun mapFollowUp(dto: VisionFollowUpResponseDto): FollowUpAnswer = FollowUpAnswer(
+    answer = dto.answer.answer,
+    basedOn = dto.answer.basedOn,
+    uncertainty = AnalysisConfidence.from(dto.answer.uncertainty),
+    limitations = dto.answer.limitations,
+)
+
+internal fun mapLandmarkMatch(dto: LandmarkMatchResponseDto): LandmarkMatch = LandmarkMatch(
+    query = dto.query,
+    candidates = dto.candidates.map { candidate ->
+        LandmarkCandidate(
+            placeId = candidate.placeId,
+            name = candidate.name,
+            formattedAddress = candidate.formattedAddress,
+            point = GeoPoint(candidate.point.latitude, candidate.point.longitude),
+            categories = candidate.categories,
+            distanceMeters = candidate.distanceMeters,
+            openingHours = candidate.openingHours,
+        )
+    },
+    coordinateSource = CoordinateSource.from(dto.coordinateSource),
+    locationShared = dto.locationShared,
+    warnings = dto.warnings,
+)
+
+internal fun mapRestaurants(dto: NearbyRestaurantResponseDto): RestaurantSuggestions =
+    RestaurantSuggestions(
+        items = dto.items.map { item ->
+            NearbyRestaurant(
+                placeId = item.placeId,
+                name = item.name,
+                formattedAddress = item.formattedAddress,
+                point = GeoPoint(item.point.latitude, item.point.longitude),
+                categories = item.categories,
+                distanceMeters = item.distanceMeters,
+            )
+        },
+        warnings = dto.warnings,
+        limitations = dto.limitations,
+    )
 
 // ------------------------------------------------------------- Itinerary mapping
 internal fun mapItinerary(dto: ItineraryResponseDto): Itinerary = Itinerary(

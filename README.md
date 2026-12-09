@@ -7,10 +7,10 @@ Package / applicationId: `com.deradoesstuff.wanderlens`
 
 Android-only app, Kotlin + Jetpack Compose, single `:app` module.
 **Implemented: a real MapLibre map (Default/Satellite layers), foreground GPS
-location, device sensors/compass, and the P3 geospatial services (search,
-nearby POIs, place details, routing). P4.1–P4.3 add a local Python AI backend in
-`backend/` — the Android app does not call it yet.** Camera, visual-to-place
-search, persistence and the remaining feature screens are still placeholders.
+location, device sensors/compass, the P3 geospatial services (search, nearby POIs,
+place details, routing), the P4 Python AI backend in `backend/`, the P5 Smart Explore
+and Adventure Planner, and the P6.1–P6.3 Travel Lens (camera, gallery, image analysis).**
+Persistence, visual-to-place map search, the tour guide and quests remain placeholders.
 
 ---
 
@@ -140,13 +140,17 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 ### Partially implemented
 - **Explore** — the layout is finalised, but the search bar is still not wired to
   any data source (P3/P5).
+- **Lens** — camera, gallery and contextual image analysis work (P6.0–P6.8): Auto,
+  Landmark, Food and Translate modes, provider-backed landmark matching, nearby restaurant
+  discovery, follow-up questions and travel actions. See
+  [P6_FINAL_VERIFICATION_REPORT.md](docs/P6_FINAL_VERIFICATION_REPORT.md).
 
 ### Placeholder only
-- **Planner**, **Lens**, **Quest**, **Trips**, **Profile**, **Guide** — all render
-  the shared `FeatureScreen` placeholder. No logic behind them.
+- **Quest**, **Trips**, **Profile**, **Guide** — all render the shared `FeatureScreen`
+  placeholder. No logic behind them.
 
 ### Not implemented
-- Sensors/compass, camera, backend, AI, local persistence, authentication.
+- Visual-to-place map search, local persistence, authentication.
 
 ---
 
@@ -155,8 +159,9 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 | Check | Status |
 |---|---|
 | `:app:assembleDebug` | PASS (via Gradle Wrapper) |
-| `:app:testDebugUnitTest` | PASS — 76 tests, 0 failures |
-| `:app:lintDebug` | PASS — 0 errors, 12 warnings (version-availability + `allowBackup` deprecation) |
+| `:app:testDebugUnitTest` | PASS — 334 tests, 0 failures (P6.8) |
+| `:app:lintDebug` | PASS — 0 errors, 22 warnings (pre-existing dependency/targetSdk notices) |
+| Backend `pytest` | PASS — 358 tests, 0 failures (P6.8) |
 | Device smoke test (P1 navigation, theme, edge-to-edge) | PASS — confirmed by the project owner on a physical device |
 | Device smoke test (P2.1 map, gestures, marker, camera controls) | PASS — 15 checks confirmed by the project owner |
 | Device smoke test (P2.2/P2.3 location) | **PARTIAL** — app installs, launches and renders the map + permission banner without crashing; permission grant, user dot, accuracy circle and follow mode are **not yet verified at runtime** |
@@ -172,7 +177,8 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 ## AI backend (P4.1–P4.6)
 
 A local Python service in [`backend/`](backend/) keeps the Gemini and Geoapify keys
-out of the APK. It is a separate process; the Android app does not call it yet.
+out of the APK. It is a separate process reached over loopback (`adb reverse` on a
+physical device).
 
 ```powershell
 cd backend
@@ -190,6 +196,12 @@ Copy-Item .env.example .env      # add GEMINI_API_KEY and GEOAPIFY_API_KEY
 | POST | `/api/v1/ai/chat` | Free-form travel text |
 | POST | `/api/v1/ai/structured` | Schema-validated JSON |
 | POST | `/api/v1/ai/grounded` | Tool-verified places and routes |
+| POST | `/api/v1/ai/recommendations` | Smart Explore: typed recommendations over provider places |
+| POST | `/api/v1/ai/itinerary` | Single-day itinerary over provider-backed destinations |
+| POST | `/api/v1/ai/vision/analyze` | Travel Lens: analyse one uploaded photo, mode-aware (P6.3–P6.6) |
+| POST | `/api/v1/ai/vision/follow-up` | Travel Lens: one question about the current image (P6.7) |
+| POST | `/api/v1/ai/vision/landmark/match` | Travel Lens: resolve a landmark name against provider records (P6.4) |
+| POST | `/api/v1/ai/vision/restaurants` | Travel Lens: restaurants that may be relevant to a dish (P6.5) |
 
 * Gemini Developer API **free tier only** (default `gemini-3.8-flash`,
   alternative `gemini-3.1-flash-lite`). No billing, no paid fallback.
@@ -202,6 +214,23 @@ Copy-Item .env.example .env      # add GEMINI_API_KEY and GEOAPIFY_API_KEY
   `grounding` flag (`verified` / `partial` / `unverified`).
 * Without keys the backend still starts; features report themselves unavailable.
 * Binds to `127.0.0.1`; do not expose it publicly.
+
+### Travel Lens vision (P6.3–P6.8)
+
+`POST /api/v1/ai/vision/analyze` accepts one JPEG/PNG/WebP image (≤ 2 MiB), an optional
+bounded question, a `mode` (`auto`, `landmark`, `food`, `translate`) and, for translation, a
+`target_language`. The upload is re-validated server-side and **re-encoded**, which is what
+removes EXIF, GPS, ICC and XMP; images are never stored or logged.
+
+* Gemini `gemini-3.8-flash` is the primary vision model; Groq `qwen/qwen3.8-27b` is the
+  vision fallback. `openai/gpt-oss-120b` stays text-only and can never receive an image.
+* An identification is an opinion: confidence is qualitative (low/medium/high), `name` is
+  left empty when the image is ambiguous, and a location is never claimed as verified.
+* No people identification, no sensitive attributes, no food-safety guarantees. Text found
+  in the image is returned as data and never treated as an instruction.
+* Requires `python-multipart` and `pillow` (both in `backend/requirements.txt`).
+
+Details: [docs/P6.0-P6.3_TRAVEL_LENS_REPORT.md](docs/P6.0-P6.3_TRAVEL_LENS_REPORT.md).
 
 Details: [backend/README.md](backend/README.md),
 [docs/P4.1-P4.3_AI_FOUNDATION_REPORT.md](docs/P4.1-P4.3_AI_FOUNDATION_REPORT.md),

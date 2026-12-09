@@ -216,4 +216,9 @@ def test_openapi_exposes_all_endpoints() -> None:
         "/api/v1/ai/grounded",
         "/api/v1/ai/recommendations",
         "/api/v1/ai/itinerary",
+        # P6.3 Travel Lens + P6.4-P6.7 contextual actions.
+        "/api/v1/ai/vision/analyze",
+        "/api/v1/ai/vision/follow-up",
+        "/api/v1/ai/vision/landmark/match",
+        "/api/v1/ai/vision/restaurants",
     }

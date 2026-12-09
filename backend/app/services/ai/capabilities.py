@@ -23,13 +23,19 @@ class Capability(StrEnum):
     VISION = "vision"
 
 
-#: Declared support per provider. Vision on Groq is deferred to P6 and is
-#: deliberately not enabled here.
+#: Declared support per provider.
+#:
+#: Groq's vision runs on a **different model** (``qwen/qwen3.8-27b``, settings
+#: ``groq_vision_model``). ``openai/gpt-oss-120b`` is text-only and must never receive an
+#: image, so the adapter selects the vision model for multimodal calls instead of the
+#: capability being declared per model.
 PROVIDER_CAPABILITIES: dict[str, frozenset[Capability]] = {
     "gemini": frozenset(
-        {Capability.TEXT, Capability.STRUCTURED, Capability.TOOL_CALLING}
+        {Capability.TEXT, Capability.STRUCTURED, Capability.TOOL_CALLING, Capability.VISION}
     ),
-    "groq": frozenset({Capability.TEXT, Capability.STRUCTURED, Capability.TOOL_CALLING}),
+    "groq": frozenset(
+        {Capability.TEXT, Capability.STRUCTURED, Capability.TOOL_CALLING, Capability.VISION}
+    ),
 }
 
 

@@ -12,11 +12,25 @@ import com.deradoesstuff.wanderlens.data.api.dto.ItineraryRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.RecommendationRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.RecommendationResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.VisionAnalysisResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.LandmarkCandidateDto
+import com.deradoesstuff.wanderlens.data.api.dto.LandmarkMatchRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.LandmarkMatchResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.NearbyRestaurantItemDto
+import com.deradoesstuff.wanderlens.data.api.dto.NearbyRestaurantRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.NearbyRestaurantResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.VisionFollowUpResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.VisionDetectedDto
+import com.deradoesstuff.wanderlens.data.api.dto.VisionResultDto
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import com.deradoesstuff.wanderlens.data.api.dto.VerifiedPlaceDto
 import com.deradoesstuff.wanderlens.domain.model.AiError
 import com.deradoesstuff.wanderlens.domain.model.AiMessage
 import com.deradoesstuff.wanderlens.domain.model.AiResult
 import com.deradoesstuff.wanderlens.domain.model.AiRole
+import com.deradoesstuff.wanderlens.domain.model.AnalysisConfidence
+import com.deradoesstuff.wanderlens.domain.model.CoordinateSource
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.VerifiedPlace
 import com.deradoesstuff.wanderlens.domain.model.isRetryable
@@ -25,6 +39,7 @@ import java.net.ConnectException
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
@@ -96,6 +111,56 @@ class BackendAiRepositoryTest {
             lastItineraryRequest = body
             return Response.success(ItineraryResponseDto())
         }
+
+        var lastVisionPart: MultipartBody.Part? = null
+
+        override suspend fun analyzeImage(
+            image: MultipartBody.Part,
+            question: RequestBody?,
+            mode: RequestBody,
+            targetLanguage: RequestBody?,
+        ): Response<VisionAnalysisResponseDto> {
+            throwOn?.let { throw it }
+            lastVisionPart = image
+            return visionResponse
+        }
+
+        // P6.4-P6.7 surfaces. Defaults keep the existing tests untouched.
+        var followUpResponse: Response<VisionFollowUpResponseDto> =
+            Response.success(VisionFollowUpResponseDto())
+        var matchResponse: Response<LandmarkMatchResponseDto> =
+            Response.success(LandmarkMatchResponseDto())
+        var restaurantsResponse: Response<NearbyRestaurantResponseDto> =
+            Response.success(NearbyRestaurantResponseDto())
+        var lastMatchRequest: LandmarkMatchRequestDto? = null
+
+        override suspend fun visionFollowUp(
+            image: RequestBody,
+            question: RequestBody,
+            mode: RequestBody,
+            history: RequestBody?,
+        ): Response<VisionFollowUpResponseDto> {
+            throwOn?.let { throw it }
+            return followUpResponse
+        }
+
+        override suspend fun matchLandmark(
+            body: LandmarkMatchRequestDto,
+        ): Response<LandmarkMatchResponseDto> {
+            throwOn?.let { throw it }
+            lastMatchRequest = body
+            return matchResponse
+        }
+
+        override suspend fun nearbyRestaurants(
+            body: NearbyRestaurantRequestDto,
+        ): Response<NearbyRestaurantResponseDto> {
+            throwOn?.let { throw it }
+            return restaurantsResponse
+        }
+
+        var visionResponse: Response<VisionAnalysisResponseDto> =
+            Response.success(VisionAnalysisResponseDto())
     }
 
     private fun repository(api: FakeApi) = BackendAiRepository(
@@ -330,12 +395,191 @@ class BackendAiRepositoryTest {
         assertTrue((result as AiResult.Failure).error is AiError.MalformedResponse)
     }
 
+    // ------------------------------------------------------------------ vision
+    @Test
+    fun `an absent image file is refused without an upload`() = runTest {
+        val api = FakeApi()
+        val missing = java.io.File("does-not-exist.jpg")
+
+        val result = repository(api).analyzeImage(missing)
+
+        assertTrue((result as AiResult.Failure).error is AiError.InvalidRequest)
+        assertNull("nothing may be sent when the file is missing", api.lastVisionPart)
+    }
+
+    @Test
+    fun `an image is uploaded and the response maps to the domain model`() = runTest {
+        val api = FakeApi().apply {
+            visionResponse = Response.success(
+                VisionAnalysisResponseDto(
+                    result = VisionResultDto(
+                        detected = VisionDetectedDto(
+                            type = "coffee cup",
+                            name = "A latte",
+                            confidence = "medium",
+                            alternatives = listOf("cappuccino"),
+                        ),
+                        description = "A cup on a table.",
+                        observations = listOf("cup"),
+                        extractedText = "OPEN MIC",
+                        uncertainty = "low",
+                        limitations = listOf("roastery unknown"),
+                    ),
+                    image = mapOf(
+                        "width" to JsonPrimitive(2048),
+                        "metadata_removed" to JsonPrimitive(true),
+                    ),
+                    warnings = listOf("unverified location"),
+                    requestId = "req-9",
+                ),
+            )
+        }
+        val file = java.io.File.createTempFile("lens", ".jpg").apply { writeBytes(byteArrayOf(1)) }
+
+        val analysis = (repository(api).analyzeImage(file, "what is this?") as AiResult.Success).data
+
+        assertNotNull("the image must be sent as a multipart part", api.lastVisionPart)
+        assertEquals("A latte", analysis.detected.title)
+        assertEquals(AnalysisConfidence.MEDIUM, analysis.detected.confidence)
+        assertTrue(analysis.hasExtractedText)
+        assertEquals("2048", analysis.imageFacts["width"])
+        assertEquals("req-9", analysis.requestId)
+        file.delete()
+    }
+
+    @Test
+    fun `a rejected image upload maps to invalid request and is not retryable`() = runTest {
+        val api = FakeApi().apply {
+            visionResponse = Response.error(
+                400,
+                errorBody("invalid_request", "Only JPEG, PNG or WebP images are accepted."),
+            )
+        }
+        val file = java.io.File.createTempFile("lens", ".jpg").apply { writeBytes(byteArrayOf(1)) }
+
+        val error = (repository(api).analyzeImage(file) as AiResult.Failure).error
+
+        assertTrue(error is AiError.InvalidRequest)
+        assertFalse(error.isRetryable)
+        file.delete()
+    }
+
     // --------------------------------------------------------------- transport
     @Test
     fun `connection refused maps to network unavailable`() = runTest {
         val api = FakeApi(throwOn = ConnectException("refused"))
         val error = (repository(api).groundedChat("x") as AiResult.Failure).error
         assertTrue(error is AiError.NetworkUnavailable)
+    }
+
+    // ------------------------------------------------- P6.4-P6.7 vision actions
+    @Test
+    fun `a rate limit keeps its retry interval instead of reading as exhausted`() = runTest {
+        // Regression: a 429 from the fallback provider used to surface as "unavailable right
+        // now" while the real cause was a per-minute limit with a short wait.
+        val body = """{"error":{"code":"ai_quota_exceeded","message":"busy",""" +
+            """"retryable":true,"details":{"retry_after_seconds":21}},"request_id":"r"}"""
+        val api = FakeApi().apply {
+            visionResponse =
+                Response.error(429, body.toResponseBody("application/json".toMediaType()))
+        }
+        val file = java.io.File.createTempFile("lens", ".jpg").apply { writeBytes(byteArrayOf(1)) }
+
+        val error = (repository(api).analyzeImage(file) as AiResult.Failure).error
+
+        assertTrue(error is AiError.QuotaExhausted)
+        assertEquals(21, (error as AiError.QuotaExhausted).retryAfterSeconds)
+        file.delete()
+    }
+
+    @Test
+    fun `landmark matching sends no coordinates without consent`() = runTest {
+        val api = FakeApi()
+
+        repository(api).matchLandmark("Borobudur")
+
+        // Consent gate: null keeps the device position off the wire entirely.
+        assertNull(api.lastMatchRequest?.location)
+    }
+
+    @Test
+    fun `landmark matching sends shared coordinates only when given`() = runTest {
+        val api = FakeApi()
+
+        repository(api).matchLandmark(
+            name = "Borobudur",
+            location = GeoPoint(-7.6, 110.2),
+            locationLabel = "Here",
+        )
+
+        assertEquals(-7.6, api.lastMatchRequest?.location?.latitude)
+    }
+
+    @Test
+    fun `a provider match maps to provider coordinate source`() = runTest {
+        val api = FakeApi().apply {
+            matchResponse = Response.success(
+                LandmarkMatchResponseDto(
+                    status = "ok",
+                    query = "Borobudur",
+                    coordinateSource = "provider",
+                    candidates = listOf(
+                        LandmarkCandidateDto(
+                            placeId = "g:1",
+                            name = "Borobudur",
+                            formattedAddress = "Magelang",
+                            point = GeoPointDto(-7.6, 110.2),
+                            distanceMeters = 120.0,
+                        ),
+                    ),
+                ),
+            )
+        }
+
+        val match = (repository(api).matchLandmark("Borobudur") as AiResult.Success).data
+
+        assertEquals(CoordinateSource.PROVIDER, match.coordinateSource)
+        assertEquals("g:1", match.candidates.single().placeId)
+        assertEquals(-7.6, match.candidates.single().point.latitude, 1e-6)
+    }
+
+    @Test
+    fun `an empty match is not presented as a location`() = runTest {
+        val api = FakeApi().apply {
+            matchResponse = Response.success(
+                LandmarkMatchResponseDto(status = "empty", coordinateSource = "none"),
+            )
+        }
+
+        val match = (repository(api).matchLandmark("Nowhere") as AiResult.Success).data
+
+        assertTrue(match.isEmpty)
+        assertEquals(CoordinateSource.NONE, match.coordinateSource)
+    }
+
+    @Test
+    fun `restaurants never claim to serve the photographed dish`() = runTest {
+        val api = FakeApi().apply {
+            restaurantsResponse = Response.success(
+                NearbyRestaurantResponseDto(
+                    status = "ok",
+                    items = listOf(
+                        NearbyRestaurantItemDto(
+                            placeId = "r1",
+                            name = "Warung Satu",
+                            point = GeoPointDto(-7.25, 112.75),
+                            // The wire flag exists, but the domain type has no field for it,
+                            // so a claim can never reach the UI.
+                            servesDishConfirmed = true,
+                        ),
+                    ),
+                ),
+            )
+        }
+
+        val suggestions = (repository(api).nearbyRestaurants("nasi goreng") as AiResult.Success).data
+
+        assertEquals("Warung Satu", suggestions.items.single().name)
     }
 
     @Test

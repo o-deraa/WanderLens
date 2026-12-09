@@ -95,6 +95,39 @@ class TripActiveStateTest {
             recalcs += recalculateOnly
             return answer?.invoke() ?: AiResult.Success(planOf("a", "b"))
         }
+
+        override suspend fun analyzeImage(
+            image: java.io.File,
+            question: String?,
+            mode: String,
+            targetLanguage: String?,
+        ): AiResult<com.deradoesstuff.wanderlens.domain.model.VisionAnalysis> =
+            AiResult.Failure(AiError.Unavailable("not used in this test"))
+
+        // P6.4-P6.7 surfaces, unused by these Planner tests.
+        override suspend fun visionFollowUp(
+            image: java.io.File,
+            question: String,
+            mode: String,
+            history: List<com.deradoesstuff.wanderlens.domain.model.AiMessage>,
+        ): AiResult<com.deradoesstuff.wanderlens.domain.model.FollowUpAnswer> =
+            AiResult.Failure(AiError.Unavailable("not used in this test"))
+
+        override suspend fun matchLandmark(
+            name: String,
+            alternatives: List<String>,
+            location: GeoPoint?,
+            locationLabel: String?,
+        ): AiResult<com.deradoesstuff.wanderlens.domain.model.LandmarkMatch> =
+            AiResult.Failure(AiError.Unavailable("not used in this test"))
+
+        override suspend fun nearbyRestaurants(
+            prompt: String,
+            location: GeoPoint?,
+            locationLabel: String?,
+            maxResults: Int,
+        ): AiResult<com.deradoesstuff.wanderlens.domain.model.RestaurantSuggestions> =
+            AiResult.Failure(AiError.Unavailable("not used in this test"))
     }
 
     private fun viewModel(repository: FakeRepository) =

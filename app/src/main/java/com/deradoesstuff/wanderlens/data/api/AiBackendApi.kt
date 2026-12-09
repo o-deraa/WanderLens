@@ -8,12 +8,22 @@ import com.deradoesstuff.wanderlens.data.api.dto.GroundedChatResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.HealthDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.LandmarkMatchRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.LandmarkMatchResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.NearbyRestaurantRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.NearbyRestaurantResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.RecommendationRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.RecommendationResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.VisionAnalysisResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.VisionFollowUpResponseDto
+import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
+import retrofit2.http.Multipart
 import retrofit2.http.POST
+import retrofit2.http.Part
 
 /**
  * Retrofit contract for the local WanderLens AI backend.
@@ -44,6 +54,49 @@ interface AiBackendApi {
 
     @POST("api/v1/ai/itinerary")
     suspend fun itinerary(@Body body: ItineraryRequestDto): Response<ItineraryResponseDto>
+
+    /**
+     * Travel Lens: analyse one processed image.
+     *
+     * Multipart because the image is binary and the small metadata fields travel with it. The
+     * image is uploaded only when the user explicitly taps Analyze.
+     */
+    @Multipart
+    @POST("api/v1/ai/vision/analyze")
+    suspend fun analyzeImage(
+        @Part image: MultipartBody.Part,
+        @Part("question") question: RequestBody?,
+        @Part("mode") mode: RequestBody,
+        /** Only for `translate`; ignored by the other modes. */
+        @Part("target_language") targetLanguage: RequestBody?,
+    ): Response<VisionAnalysisResponseDto>
+
+    /**
+     * P6.7: one question about the current image.
+     *
+     * The image is re-uploaded per question rather than cached server-side, so nothing is
+     * retained and a session cannot leak into another one.
+     */
+    @Multipart
+    @POST("api/v1/ai/vision/follow-up")
+    suspend fun visionFollowUp(
+        @Part("image") image: RequestBody,
+        @Part("question") question: RequestBody,
+        @Part("mode") mode: RequestBody,
+        @Part("history") history: RequestBody?,
+    ): Response<VisionFollowUpResponseDto>
+
+    /** P6.4: resolve a landmark name against provider records (no model call). */
+    @POST("api/v1/ai/vision/landmark/match")
+    suspend fun matchLandmark(
+        @Body body: LandmarkMatchRequestDto,
+    ): Response<LandmarkMatchResponseDto>
+
+    /** P6.5: restaurants that may be relevant to a dish (reuses Smart Explore). */
+    @POST("api/v1/ai/vision/restaurants")
+    suspend fun nearbyRestaurants(
+        @Body body: NearbyRestaurantRequestDto,
+    ): Response<NearbyRestaurantResponseDto>
 
     companion object {
         /** Path prefix appended to the resolved base URL. */

@@ -37,9 +37,11 @@ from typing import Any
 
 from app.core.errors import ApiError, ErrorCode
 from app.services.ai.capabilities import Capability, supports
-from app.services.ai.circuit import CircuitBreaker
+from app.services.ai.circuit import CircuitBreaker, CircuitDecision
 from app.services.ai.contract import (
     ModelTurn,
+    MultimodalGenerationRequest,
+    MultimodalGenerationResult,
     StructuredGenerationRequest,
     StructuredGenerationResult,
     TextGenerationRequest,
@@ -204,6 +206,16 @@ class ProviderRouter:
 
         return await self._dispatch(Capability.TOOL_CALLING, run)
 
+    async def generate_multimodal(
+        self, request: MultimodalGenerationRequest
+    ) -> MultimodalGenerationResult:
+        """Vision: routed by capability, so a text-only model can never receive an image."""
+
+        async def run(service: Any) -> MultimodalGenerationResult:
+            return await service.generate_multimodal(request)
+
+        return await self._dispatch(Capability.VISION, run)
+
     # --------------------------------------------------------------- internals
     async def _dispatch(self, capability: Capability, operation: Any) -> Any:
         """Try the primary, then (once) the fallback if the failure allows it."""
@@ -225,7 +237,10 @@ class ProviderRouter:
 
             if not self._has_capacity(name):
                 logger.info("%s skipped: daily budget exhausted", name)
-                last_error = last_error or ApiError(
+                # Overwrite, not `or`: the terminal error should describe the last
+                # candidate considered, otherwise the user is told the wrong provider is
+                # the problem.
+                last_error = ApiError(
                     429,
                     ErrorCode.AI_QUOTA_EXCEEDED,
                     f"The {name} daily budget is exhausted.",
@@ -234,19 +249,28 @@ class ProviderRouter:
                 )
                 continue
 
-            slot = await self._acquire_slot(name)
-            if slot is None:
-                last_error = last_error or ApiError(
-                    503,
-                    ErrorCode.AI_PROVIDER_ERROR,
+            decision = await self._acquire_slot(name)
+            if not decision.allowed:
+                # Not called at all: no provider call, no switch budget spent, so the next
+                # candidate still gets its chance. This is a *wait*, not a fault, so it is
+                # reported as a rate limit carrying the breaker's remaining cooldown. Before
+                # this it surfaced as a generic "provider error", which the app rendered as
+                # "The analysis service had a problem" with no hint that retrying would work.
+                logger.info("%s skipped: %s", name, decision.reason)
+                last_error = ApiError(
+                    429,
+                    ErrorCode.AI_QUOTA_EXCEEDED,
                     f"The {name} provider is cooling down after repeated failures.",
                     retryable=True,
                     fallback_eligible=True,
+                    details={"retry_after_seconds": decision.retry_after_seconds,
+                             "all_cooling_down": True},
                 )
                 continue
+            slot = decision.reason == "recovery_probe"
 
             try:
-                result = await self._call_with_retry(name, service, operation)
+                result = await self._call_with_retry(name, service, operation, capability)
             except ApiError as error:
                 self._record_failure(name, error)
                 await self._release(name, slot)
@@ -279,7 +303,7 @@ class ProviderRouter:
                 _PINNED_PROVIDER.set(name)
                 self.last_route = RouteMetadata(
                     provider=name,
-                    model=str(getattr(service, "model_name", "unknown")),
+                    model=self._model_of(service, capability),
                     fallback_used=name != self._primary_name,
                     attempts=attempts,
                 )
@@ -305,20 +329,35 @@ class ProviderRouter:
             )
         return chain
 
-    async def _call_with_retry(self, name: str, service: Any, operation: Any) -> Any:
+    async def _call_with_retry(
+        self, name: str, service: Any, operation: Any, capability: Capability
+    ) -> Any:
         """One retry for transient failures; 429 is never retried."""
-        self._record_request(name, service)
+        self._record_request(name, service, capability)
         try:
             result = await operation(service)
         except ApiError as error:
             if not _is_transient(error) or not error.retryable:
                 raise
             logger.info("%s transient failure (%s); one retry", name, error.code)
-            self._record_request(name, service)
+            self._record_request(name, service, capability)
             return await operation(service)
         else:
-            self._record_tokens(name, service, result)
+            self._record_tokens(name, service, result, capability)
             return result
+
+    def _model_of(self, service: Any, capability: Capability) -> str:
+        """The model actually used, which differs per capability on Groq.
+
+        Vision on Groq runs on ``qwen/qwen3.8-27b`` while text runs on
+        ``openai/gpt-oss-120b``; recording vision quota against the text model would
+        understate the vision budget and mislabel ``/ai/status``.
+        """
+        if capability is Capability.VISION:
+            vision = getattr(service, "vision_model_name", None)
+            if vision:
+                return str(vision)
+        return str(getattr(service, "model_name", "unknown"))
 
     # ------------------------------------------------------------ quota guards
     def _has_capacity(self, provider: str) -> bool:
@@ -330,20 +369,28 @@ class ProviderRouter:
         usage = self._store.usage(provider, model)
         return usage.requests < self._daily_request_budget
 
-    def _record_request(self, provider: str, service: Any) -> None:
+    def _record_request(
+        self, provider: str, service: Any, capability: Capability = Capability.TEXT
+    ) -> None:
         if self._store is None:
             return
-        model = str(getattr(service, "model_name", "unknown"))
+        model = self._model_of(service, capability)
         self._store.record_request(provider, model)
 
-    def _record_tokens(self, provider: str, service: Any, result: Any) -> None:
+    def _record_tokens(
+        self,
+        provider: str,
+        service: Any,
+        result: Any,
+        capability: Capability = Capability.TEXT,
+    ) -> None:
         if self._store is None:
             return
         usage = getattr(result, "usage", None)
         total = getattr(usage, "total_tokens", None) if usage else None
         if not total:
             return
-        model = str(getattr(service, "model_name", "unknown"))
+        model = self._model_of(service, capability)
         self._store.add_tokens(provider, model, tokens=int(total))
 
     def _record_success(self, provider: str) -> None:
@@ -362,30 +409,53 @@ class ProviderRouter:
             provider, failure_kind=error.code, retry_after_seconds=retry_after
         )
 
-    async def _acquire_slot(self, provider: str) -> bool | None:
-        """Return True if a recovery probe was reserved, False if not needed,
-        or ``None`` when the provider must not be called."""
-        if self._circuit is None:
-            return False
-        decision = await self._circuit.check(provider)
-        if not decision.allowed:
-            return None
-        return decision.reason == "recovery_probe"
+    async def _acquire_slot(self, provider: str) -> CircuitDecision:
+        """Decide whether [provider] may be called.
 
-    async def _release(self, provider: str, probe: bool | None) -> None:
+        Returns the breaker's decision rather than a bare bool: the decision carries
+        ``retry_after_seconds``, and dropping it is what made a cooling-down provider look
+        like an unspecified "provider problem" instead of a wait.
+        """
+        if self._circuit is None:
+            return CircuitDecision(True)
+        return await self._circuit.check(provider)
+
+    async def _release(self, provider: str, probe: bool) -> None:
         if probe and self._circuit is not None:
             await self._circuit.release_probe(provider)
 
     def _terminal_error(self, attempts: list[str], last_error: ApiError | None) -> ApiError:
-        if last_error is not None and not self.fallback_enabled:
-            return last_error
+        if last_error is None:
+            return ApiError(
+                503,
+                ErrorCode.AI_PROVIDERS_UNAVAILABLE,
+                "All configured AI providers are currently unavailable. No content was "
+                "fabricated.",
+                retryable=True,
+                details={"attempts": attempts},
+            )
+        # Every candidate has been tried, so the code of the last failure is the real story.
+        # Collapsing a 429 into "providers unavailable" was a reported defect: the client could
+        # not tell a rate limit from an outage, and showed a generic "unavailable" message.
+        details = dict(last_error.details)
+        details["attempts"] = attempts
+        if details.get("all_cooling_down"):
+            # No provider was actually called: the user is waiting on a cooldown, not facing a
+            # broken service. Say that plainly and keep the remaining wait.
+            return ApiError(
+                429,
+                ErrorCode.AI_QUOTA_EXCEEDED,
+                "Both AI providers are temporarily rate limited or cooling down after "
+                "repeated failures. Try again shortly; no paid fallback is enabled.",
+                retryable=True,
+                details=details,
+            )
         return ApiError(
-            503,
-            ErrorCode.AI_PROVIDERS_UNAVAILABLE,
-            "All configured AI providers are currently unavailable. No content was "
-            "fabricated.",
-            retryable=True,
-            details={"attempts": attempts},
+            last_error.status_code,
+            last_error.code,
+            last_error.message,
+            retryable=last_error.retryable,
+            details=details,
         )
 
     # ------------------------------------------------------------------- status

@@ -156,6 +156,11 @@ class RecommendationService:
         self._max_calls = max_calls
 
     # ------------------------------------------------------------------ intent
+    @property
+    def available(self) -> bool:
+        """Whether real place data can be searched (a provider key is configured)."""
+        return bool(getattr(self._geo, "available", False))
+
     async def extract_intent(
         self,
         *,
