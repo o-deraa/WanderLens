@@ -680,6 +680,7 @@ internal fun AiError.userMessage(): String = when (this) {
     is AiError.Timeout -> "The guide took too long. Try again."
     is AiError.NetworkUnavailable -> "Could not reach the WanderLens backend. Check that it is running."
     is AiError.InvalidRequest -> message
+    is AiError.SessionRejected -> "Your session has ended. Sign in again."
     is AiError.ProviderError -> "The guide service had a problem. Try again."
     is AiError.MalformedResponse -> "The guide could not be read. Try generating it again."
     AiError.Cancelled -> "Cancelled."

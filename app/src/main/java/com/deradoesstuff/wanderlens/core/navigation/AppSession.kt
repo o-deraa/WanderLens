@@ -28,7 +28,7 @@ class AppSession private constructor(context: Context) {
     /** Keystore-backed token storage; never a database, never a plain file. */
     private val vault = TokenVault(appContext)
 
-    val sessionManager = SessionManager(vault)
+    val sessionManager = SessionManager(vault).also { it.restore() }
 
     init {
         // One hook makes every AI request carry the session token, including the ones made

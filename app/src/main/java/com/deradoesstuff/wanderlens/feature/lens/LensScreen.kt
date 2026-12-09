@@ -884,6 +884,8 @@ internal fun com.deradoesstuff.wanderlens.domain.model.AiError.userMessage(): St
     is com.deradoesstuff.wanderlens.domain.model.AiError.NetworkUnavailable ->
         "Could not reach the WanderLens backend. Check that it is running."
     is com.deradoesstuff.wanderlens.domain.model.AiError.InvalidRequest -> message
+    is com.deradoesstuff.wanderlens.domain.model.AiError.SessionRejected ->
+        "Your session has ended. Sign in again."
     is com.deradoesstuff.wanderlens.domain.model.AiError.ProviderError ->
         "The analysis service had a problem. Try again."
     is com.deradoesstuff.wanderlens.domain.model.AiError.MalformedResponse ->

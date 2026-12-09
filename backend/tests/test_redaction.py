@@ -43,6 +43,12 @@ def test_key_parameters_are_redacted(text: str) -> None:
 def test_authorization_header_is_redacted() -> None:
     assert "eyJhbGciOi.abc" not in redact_secrets("Authorization: Bearer eyJhbGciOi.abc")
 
+def test_bearer_prose_is_not_redacted() -> None:
+    # Regression: the sentence reached the app as "A bearer [REDACTED] is required.",
+    # because the pattern matched the ordinary English word after "bearer".
+    message = "A bearer token is required."
+    assert redact_secrets(message) == message
+
 
 def test_short_values_are_not_registered() -> None:
     register_secret("abc")

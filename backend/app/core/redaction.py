@@ -21,7 +21,18 @@ _KEY_PARAM_PATTERN = re.compile(
     r"(?i)['\"]?\b(x-goog-api-key|api[_-]?key|key|access_token)\b['\"]?(\s*[=:]\s*)"
     r"['\"]?([^\s&'\",}]+)"
 )
-_BEARER_PATTERN = re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._\-]+")
+# A token must look like one. `\s+[\w.-]+` redacted the ordinary English sentence
+# "A bearer token is required." into "A bearer [REDACTED] is required.", which the app then
+# showed to the user. Requiring at least 16 token characters keeps real tokens (32-byte
+# secrets) covered without mangling prose.
+# A credential must look like one. The original `\s+[\w.-]+` also matched the ordinary
+# English word in "A bearer token is required.", turning a clear 401 into
+# "A bearer [REDACTED] is required." — which the app then showed the user.
+# So: either long, or short-but-token-shaped (contains a digit or separator). Real session
+# tokens are 43-char base64url and JWTs are dotted; a bare prose word matches neither.
+_BEARER_PATTERN = re.compile(
+    r"(?i)\b(bearer)\s+(?:[A-Za-z0-9._\-]{20,}|(?=[A-Za-z0-9._\-]*[0-9._\-])[A-Za-z0-9._\-]{8,})"
+)
 
 _lock = threading.Lock()
 _registered_secrets: set[str] = set()

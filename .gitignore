@@ -11,3 +11,6 @@
 /captures/
 # IDE scratch / tool artifacts, never source
 /.artifacts/
+
+# Local backend run logs (agent/developer scratch)
+backend-run*.log

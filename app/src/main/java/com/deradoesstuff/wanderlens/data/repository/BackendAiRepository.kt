@@ -677,6 +677,9 @@ class BackendAiRepository(
                 message,
                 retryAfterSeconds = envelope?.error?.retryAfterSeconds(),
             )
+            code == 401 -> AiError.SessionRejected(
+                message.ifBlank { "Sign in again to keep using AI features." },
+            )
             code == 503 -> AiError.Unavailable(message)
             code == 504 -> AiError.Timeout(message)
             code >= 500 -> AiError.ProviderError(message, retryable = true)

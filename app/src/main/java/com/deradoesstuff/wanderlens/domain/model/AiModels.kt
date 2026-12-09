@@ -212,6 +212,12 @@ sealed interface AiError {
     /** The backend rejected the request (4xx other than 429). */
     data class InvalidRequest(val message: String) : AiError
 
+    /**
+     * The session was rejected (401). Signing in again is the only fix, so this must never be
+     * reported as a rejected request or an AI failure. Local data is untouched.
+     */
+    data class SessionRejected(val message: String) : AiError
+
     /** The caller cancelled the request. */
     data object Cancelled : AiError
 
@@ -228,6 +234,8 @@ val AiError.isRetryable: Boolean
         is AiError.QuotaExhausted -> false
         is AiError.MalformedResponse -> true
         is AiError.InvalidRequest -> false
+        // Re-sending the same request cannot fix a rejected session.
+        is AiError.SessionRejected -> false
         AiError.Cancelled -> false
         is AiError.Unknown -> true
     }
@@ -243,7 +251,8 @@ fun AiError.userFacingMessage(): String = when (this) {
         "Cannot reach the WanderLens backend. Start it locally and check the device connection."
     is AiError.ProviderError -> "The AI provider reported an error. You can retry."
     is AiError.MalformedResponse -> "The AI response could not be read. You can retry."
-    is AiError.InvalidRequest -> "The request could not be completed. Please adjust your input and try again."
+    is AiError.InvalidRequest -> "The request was rejected: $message"
+    is AiError.SessionRejected -> "Your session has ended. Sign in again."
     AiError.Cancelled -> "Request cancelled."
     is AiError.Unknown -> "Something went wrong. Please try again."
 }
