@@ -4,6 +4,10 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,6 +17,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,10 +25,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -36,9 +44,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -47,6 +57,7 @@ import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
 import com.deradoesstuff.wanderlens.data.local.Workspace
 import com.deradoesstuff.wanderlens.data.profile.PreferenceProfileStore
 import com.deradoesstuff.wanderlens.domain.model.Account
+import com.deradoesstuff.wanderlens.domain.model.AdventureProfile
 import com.deradoesstuff.wanderlens.domain.model.QuestCategory
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.model.TravelerProfile
@@ -241,13 +252,28 @@ fun TravelerProfileScreen(
 }
 
 @Composable
+private fun ProfileCard(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    OutlinedCard(
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) { content() }
+}
+
+@Composable
 private fun HeaderCard(
     profile: TravelerProfile,
     completedQuests: Int,
     avatarFile: File?,
     onPickAvatar: () -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth()) {
+    ProfileCard {
         Row(
             Modifier.padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -255,8 +281,8 @@ private fun HeaderCard(
         ) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(64.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.size(68.dp),
             ) {
                 if (avatarFile != null) {
                     Image(
@@ -264,17 +290,18 @@ private fun HeaderCard(
                             .asImageBitmap(),
                         contentDescription = "Profile avatar",
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(64.dp),
+                        modifier = Modifier.fillMaxSize(),
                     )
                 } else {
                     ScoutMascot(
                         mood = if (completedQuests > 0) ScoutMood.Happy else ScoutMood.Idle,
                         portrait = true,
+                        interactive = true,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(profile.displayTitle, style = MaterialTheme.typography.titleLarge)
                 if (profile.bio.isNotBlank()) {
                     Text(
@@ -287,7 +314,11 @@ private fun HeaderCard(
                 Text(
                     "${profile.language} · ${profile.transport.label}",
                     style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            TextButton(onClick = onPickAvatar) {
+                Text(if (avatarFile == null) "Photo" else "Change")
             }
         }
     }
@@ -295,7 +326,7 @@ private fun HeaderCard(
 
 @Composable
 private fun EditForm(state: TravelerProfileUiState, viewModel: TravelerProfileViewModel) {
-    Card(Modifier.fillMaxWidth()) {
+    ProfileCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(
                 value = state.draft.displayName,
@@ -357,28 +388,47 @@ private fun EditForm(state: TravelerProfileUiState, viewModel: TravelerProfileVi
 @Composable
 private fun StatsCard(state: TravelerProfileUiState) {
     val stats = state.stats
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val adventure = remember(stats.totalXp) { AdventureProfile(totalXp = stats.totalXp) }
+    val xpProgress by animateFloatAsState(
+        targetValue = adventure.levelProgressFraction,
+        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        label = "profile-xp-progress",
+    )
+    ProfileCard {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Your travel record", style = MaterialTheme.typography.titleMedium)
             StatRow("Saved trips", stats.savedTrips)
             StatRow("Saved places", stats.savedPlaces)
             StatRow("Discoveries", stats.discoveries)
             StatRow("Journal entries", stats.journalEntries)
-            HorizontalDivider()
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             StatRow("Active quests", stats.activeQuests)
             StatRow("Completed quests", stats.completedQuests)
             Text(
                 "Level ${stats.level} · ${stats.totalXp} XP",
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.titleSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
+            )
+            LinearProgressIndicator(
+                progress = { xpProgress },
+                modifier = Modifier.fillMaxWidth().height(8.dp),
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                strokeCap = StrokeCap.Round,
+            )
+            Text(
+                "${adventure.xpInCurrentLevel} / ${adventure.xpForNextLevel} XP to level ${adventure.level + 1}",
+                style = MaterialTheme.typography.labelSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
                 "${stats.unlockedAchievements} achievements unlocked",
                 style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (stats.isEmpty) {
                 Text(
                     "No activity yet. Save a place or complete a quest to start.",
                     style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -393,7 +443,7 @@ private fun AccountCard(
     onSignOut: () -> Unit,
 ) {
     var confirmSignOut by remember { mutableStateOf(false) }
-    Card(Modifier.fillMaxWidth()) {
+    ProfileCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Account", style = MaterialTheme.typography.titleMedium)
             if (isGuest || email == null) {
@@ -448,7 +498,10 @@ private fun AccountCard(
 private fun StatRow(label: String, value: Int) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(label, style = MaterialTheme.typography.bodyMedium)
-        Text("$value", style = MaterialTheme.typography.bodyMedium)
+        Text(
+            "$value",
+            style = MaterialTheme.typography.bodyMedium.merge(TextStyle(fontFeatureSettings = "tnum")),
+        )
     }
 }
 
@@ -461,13 +514,21 @@ private fun ActionCard(
     onResetProfile: () -> Unit,
     onClearCollection: () -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth()) {
+    ProfileCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = onOpenAchievements, modifier = Modifier.fillMaxWidth()) {
-                Text("Achievements")
+            Button(
+                onClick = onOpenAchievements,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) {
+                Text("Achievements", style = MaterialTheme.typography.labelLarge)
             }
-            Button(onClick = onOpenCollection, modifier = Modifier.fillMaxWidth()) {
-                Text("My collection")
+            Button(
+                onClick = onOpenCollection,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) {
+                Text("My collection", style = MaterialTheme.typography.labelLarge)
             }
             OutlinedButton(onClick = onOpenPrivacy, modifier = Modifier.fillMaxWidth()) {
                 Text("Privacy")

@@ -115,10 +115,13 @@ private fun AuthHeader(title: String, subtitle: String, mood: ScoutMood) {
         Surface(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.size(64.dp),
+            modifier = Modifier.size(72.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
-                ScoutMascot(mood = mood, modifier = Modifier.size(52.dp))
+                ScoutMascot(
+                    mood = mood,
+                    modifier = Modifier.size(64.dp),
+                )
             }
         }
         Text(title, style = MaterialTheme.typography.displaySmall)

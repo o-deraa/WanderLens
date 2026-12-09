@@ -1,5 +1,6 @@
 package com.deradoesstuff.wanderlens.feature.planner
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -71,7 +72,6 @@ import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.ItineraryOverlay
 import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
 import com.deradoesstuff.wanderlens.domain.model.VerifiedPlace
-import com.deradoesstuff.wanderlens.domain.model.isRetryable
 import com.deradoesstuff.wanderlens.domain.model.isRetryable
 import com.deradoesstuff.wanderlens.domain.model.userFacingMessage
 import kotlinx.coroutines.flow.first
@@ -411,10 +411,16 @@ private fun MessageBlock(message: AiMessage) {
             if (!isUser) ScoutAvatar(size = 32.dp)
             Surface(
                 color = if (isUser) {
-                    MaterialTheme.colorScheme.primaryContainer
+                    MaterialTheme.colorScheme.primary
                 } else {
-                    MaterialTheme.colorScheme.surfaceVariant
+                    MaterialTheme.colorScheme.surfaceContainer
                 },
+                contentColor = if (isUser) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                border = if (isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 shape = RoundedCornerShape(
                     topStart = 16.dp,
                     topEnd = 16.dp,

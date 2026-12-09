@@ -1,6 +1,9 @@
 package com.deradoesstuff.wanderlens.feature.onboarding
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,9 +27,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -109,9 +114,17 @@ private fun Dots(step: Int, modifier: Modifier, onPhoto: Boolean) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         repeat(STEPS) { i ->
             val tint = if (onPhoto) Color.White else MaterialTheme.colorScheme.primary
+            val dotWidth by animateDpAsState(
+                targetValue = if (i == step) 24.dp else 8.dp,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+                label = "onboarding-dot-$i",
+            )
             Box(
                 Modifier
-                    .size(width = if (i == step) 22.dp else 8.dp, height = 8.dp)
+                    .size(width = dotWidth, height = 8.dp)
                     .clip(CircleShape)
                     .background(tint.copy(alpha = if (i == step) 1f else 0.35f)),
             )
@@ -133,40 +146,55 @@ private fun Welcome(onNext: () -> Unit) {
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0.35f to Color.Transparent,
-                        1f to Color.Black.copy(alpha = 0.85f),
+                        0.25f to Color.Transparent,
+                        0.65f to Color.Black.copy(alpha = 0.25f),
                     ),
                 ),
         )
         Column(
-            Modifier
-                .align(Alignment.BottomStart)
-                .navigationBarsPadding()
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
         ) {
-            ScoutMascot(mood = ScoutMood.Happy, modifier = Modifier.size(88.dp))
-            Text(
-                "Find the way, find the story.",
-                style = MaterialTheme.typography.displaySmall,
-                color = Color.White,
+            ScoutMascot(
+                mood = ScoutMood.Happy,
+                modifier = Modifier
+                    .padding(start = 20.dp)
+                    .size(104.dp),
             )
-            Text(
-                "Scout helps you explore, plan and remember places, with real map data behind every stop.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = Color.White.copy(alpha = 0.85f),
-            )
-            Spacer(Modifier.height(4.dp))
-            Button(
-                onClick = onNext,
+            Surface(
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Get started") }
-            Text(
-                "Photo: Bahnfrend, CC BY-SA 4.0, via Wikimedia Commons",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.6f),
-                modifier = Modifier.alpha(0.9f),
-            )
+            ) {
+                Column(
+                    Modifier
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        "Don't just navigate.\nExperience the world.",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Text(
+                        "Scout helps you explore, plan and remember places, with real map data behind every stop.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = onNext,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                    ) { Text("Start exploring", style = MaterialTheme.typography.labelLarge) }
+                    Text(
+                        "Photo: Bahnfrend, CC BY-SA 4.0, via Wikimedia Commons",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.alpha(0.85f),
+                    )
+                }
+            }
         }
     }
 }
@@ -206,10 +234,17 @@ private fun InterestsStep(
             }
         }
         Spacer(Modifier.weight(1f))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("Back") }
-            Button(onClick = onNext, modifier = Modifier.weight(1f)) {
-                Text(if (selected.isEmpty()) "Skip" else "Continue")
+            Button(
+                onClick = onNext,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.weight(1f).height(52.dp),
+            ) {
+                Text(
+                    if (selected.isEmpty()) "Skip" else "Continue · ${selected.size} picked",
+                    style = MaterialTheme.typography.labelLarge,
+                )
             }
         }
     }
@@ -239,9 +274,13 @@ private fun PrivacyStep(onDone: () -> Unit, onBack: () -> Unit) {
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.weight(1f))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("Back") }
-            Button(onClick = onDone, modifier = Modifier.weight(1f)) { Text("Start exploring") }
+            Button(
+                onClick = onDone,
+                shape = MaterialTheme.shapes.medium,
+                modifier = Modifier.weight(1f).height(52.dp),
+            ) { Text("Start exploring", style = MaterialTheme.typography.labelLarge) }
         }
     }
 }

@@ -1,15 +1,23 @@
 package com.deradoesstuff.wanderlens.feature.trips
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -18,18 +26,19 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.deradoesstuff.wanderlens.core.designsystem.ScoutAvatar
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutEmptyState
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
 import com.deradoesstuff.wanderlens.domain.model.JournalEntry
@@ -106,8 +116,9 @@ fun TripsScreen(
             if (state.isClearing) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.padding(end = 8.dp))
-                        Text("Clearing local data…")
+                        ScoutAvatar(size = 32.dp, mood = ScoutMood.Thinking, animated = true)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Clearing local data…", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
@@ -124,87 +135,101 @@ fun TripsScreen(
             }
 
             when (state.tab) {
-                CollectionTab.ALL -> items(state.feed, key = { it.id }) { item ->
-                    AllFeedCard(
-                        item = item,
-                        onOpen = {
-                            // Each row routes to its existing detail surface; nothing new here.
-                            when {
-                                item.trip != null -> onOpenTrip(item.trip)
-                                item.place != null -> onViewPlace(item.place)
-                                item.discovery != null -> onOpenDiscovery(item.discovery)
-                                item.journal != null -> editing = item.journal
-                                item.quest != null -> onOpenQuest(item.quest)
-                            }
-                        },
-                        onDelete = {
-                            val target = when {
-                                item.trip != null ->
-                                    PendingDelete.Trip(item.trip.tripId, item.trip.title)
-                                item.place != null ->
-                                    PendingDelete.Place(item.place.placeId, item.place.displayTitle)
-                                item.discovery != null ->
-                                    PendingDelete.Discovery(
-                                        item.discovery.discoveryId,
-                                        item.discovery.title,
-                                    )
-                                item.journal != null ->
-                                    PendingDelete.Journal(item.journal.entryId, item.journal.title)
-                                else -> null
-                            }
-                            // A quest is not deletable from the collection; it is history.
-                            if (target != null) viewModel.requestDelete(target)
-                        },
-                        canDelete = item.quest == null,
-                    )
+                CollectionTab.ALL -> itemsIndexed(state.feed, key = { _, item -> item.id }) { index, item ->
+                    Appear(index) {
+                        AllFeedCard(
+                            item = item,
+                            onOpen = {
+                                // Each row routes to its existing detail surface; nothing new here.
+                                when {
+                                    item.trip != null -> onOpenTrip(item.trip)
+                                    item.place != null -> onViewPlace(item.place)
+                                    item.discovery != null -> onOpenDiscovery(item.discovery)
+                                    item.journal != null -> editing = item.journal
+                                    item.quest != null -> onOpenQuest(item.quest)
+                                }
+                            },
+                            onDelete = {
+                                val target = when {
+                                    item.trip != null ->
+                                        PendingDelete.Trip(item.trip.tripId, item.trip.title)
+                                    item.place != null ->
+                                        PendingDelete.Place(item.place.placeId, item.place.displayTitle)
+                                    item.discovery != null ->
+                                        PendingDelete.Discovery(
+                                            item.discovery.discoveryId,
+                                            item.discovery.title,
+                                        )
+                                    item.journal != null ->
+                                        PendingDelete.Journal(item.journal.entryId, item.journal.title)
+                                    else -> null
+                                }
+                                // A quest is not deletable from the collection; it is history.
+                                if (target != null) viewModel.requestDelete(target)
+                            },
+                            canDelete = item.quest == null,
+                        )
+                    }
                 }
 
-                CollectionTab.TRIPS -> items(state.trips, key = { it.tripId }) { trip ->
-                    TripCard(
-                        trip = trip,
-                        onOpen = { onOpenTrip(trip) },
-                        onDelete = {
-                            viewModel.requestDelete(PendingDelete.Trip(trip.tripId, trip.title))
-                        },
-                    )
+                CollectionTab.TRIPS -> itemsIndexed(state.trips, key = { _, trip -> trip.tripId }) { index, trip ->
+                    Appear(index) {
+                        TripCard(
+                            trip = trip,
+                            onOpen = { onOpenTrip(trip) },
+                            onDelete = {
+                                viewModel.requestDelete(PendingDelete.Trip(trip.tripId, trip.title))
+                            },
+                        )
+                    }
                 }
 
-                CollectionTab.PLACES -> items(state.places, key = { it.placeId }) { place ->
-                    PlaceCard(
-                        place = place,
-                        onView = { onViewPlace(place) },
-                        onDelete = {
-                            viewModel.requestDelete(PendingDelete.Place(place.placeId, place.displayTitle))
-                        },
-                    )
+                CollectionTab.PLACES -> itemsIndexed(state.places, key = { _, place -> place.placeId }) { index, place ->
+                    Appear(index) {
+                        PlaceCard(
+                            place = place,
+                            onView = { onViewPlace(place) },
+                            onDelete = {
+                                viewModel.requestDelete(PendingDelete.Place(place.placeId, place.displayTitle))
+                            },
+                        )
+                    }
                 }
 
-                CollectionTab.DISCOVERIES -> items(state.discoveries, key = { it.discoveryId }) { item ->
-                    DiscoveryCard(
-                        discovery = item,
-                        onOpen = { onOpenDiscovery(item) },
-                        onDelete = {
-                            viewModel.requestDelete(
-                                PendingDelete.Discovery(item.discoveryId, item.title),
-                            )
-                        },
-                    )
+                CollectionTab.DISCOVERIES -> itemsIndexed(state.discoveries, key = { _, item -> item.discoveryId }) { index, item ->
+                    Appear(index) {
+                        DiscoveryCard(
+                            discovery = item,
+                            onOpen = { onOpenDiscovery(item) },
+                            onDelete = {
+                                viewModel.requestDelete(
+                                    PendingDelete.Discovery(item.discoveryId, item.title),
+                                )
+                            },
+                        )
+                    }
                 }
 
                 CollectionTab.JOURNAL -> {
                     item {
-                        Button(onClick = { creating = true }) { Text("New journal entry") }
+                        Button(
+                            onClick = { creating = true },
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth().height(52.dp),
+                        ) { Text("New journal entry", style = MaterialTheme.typography.labelLarge) }
                     }
-                    items(state.journal, key = { it.entryId }) { entry ->
-                        JournalCard(
-                            entry = entry,
-                            onEdit = { editing = entry },
-                            onSummarise = { viewModel.requestSummary(entry) },
-                            isSummarising = state.isSummarising,
-                            onDelete = {
-                                viewModel.requestDelete(PendingDelete.Journal(entry.entryId, entry.title))
-                            },
-                        )
+                    itemsIndexed(state.journal, key = { _, entry -> entry.entryId }) { index, entry ->
+                        Appear(index) {
+                            JournalCard(
+                                entry = entry,
+                                onEdit = { editing = entry },
+                                onSummarise = { viewModel.requestSummary(entry) },
+                                isSummarising = state.isSummarising,
+                                onDelete = {
+                                    viewModel.requestDelete(PendingDelete.Journal(entry.entryId, entry.title))
+                                },
+                            )
+                        }
                     }
                 }
 
@@ -320,13 +345,38 @@ fun TripsScreen(
 // ------------------------------------------------------------------------------ cards
 
 @Composable
+private fun Appear(index: Int, content: @Composable () -> Unit) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay((index.coerceAtMost(6) * 35).toLong())
+        shown = true
+    }
+    AnimatedVisibility(
+        visible = shown,
+        enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 6 },
+    ) { content() }
+}
+
+@Composable
+private fun CollectionCard(content: @Composable () -> Unit) {
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) { content() }
+}
+
+@Composable
 private fun AllFeedCard(
     item: CollectionItem,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
     canDelete: Boolean,
 ) {
-    Card(Modifier.fillMaxWidth()) {
+    CollectionCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -362,7 +412,7 @@ private fun AllFeedCard(
 
 @Composable
 private fun TripCard(trip: SavedTrip, onOpen: () -> Unit, onDelete: () -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
+    CollectionCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -397,7 +447,7 @@ private fun TripCard(trip: SavedTrip, onOpen: () -> Unit, onDelete: () -> Unit) 
 
 @Composable
 private fun PlaceCard(place: SavedPlace, onView: () -> Unit, onDelete: () -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
+    CollectionCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Place, contentDescription = null)
@@ -431,7 +481,7 @@ private fun DiscoveryCard(
     onOpen: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth()) {
+    CollectionCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -472,7 +522,7 @@ private fun JournalCard(
     isSummarising: Boolean,
     onDelete: () -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth()) {
+    CollectionCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -519,7 +569,7 @@ private fun JournalCard(
 private fun AdventureSummaryCard(state: TripsUiState) {
     val completed = state.quests.count { it.status == com.deradoesstuff.wanderlens.domain.model.QuestStatus.COMPLETED }
     val active = state.quests.count { it.status == com.deradoesstuff.wanderlens.domain.model.QuestStatus.ACTIVE }
-    Card(Modifier.fillMaxWidth()) {
+    CollectionCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Star, contentDescription = null)

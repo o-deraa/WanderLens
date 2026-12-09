@@ -8,6 +8,10 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -36,12 +40,14 @@ import com.deradoesstuff.wanderlens.core.designsystem.ScoutAvatar
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutEmptyState
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMascot
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
+import com.deradoesstuff.wanderlens.core.designsystem.ScoutTipCard
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -56,7 +62,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -174,6 +182,14 @@ fun QuestScreen(
             item {
                 DiscoverCard(state, viewModel)
             }
+            if (state.activeCount == 0 && state.available.isNotEmpty() && !state.isBusy) {
+                item {
+                    ScoutTipCard(
+                        text = "Accept a quest below to start earning XP — check in on location or snap a photo to finish.",
+                        mood = ScoutMood.Happy,
+                    )
+                }
+            }
         }
 
         if (state.isBusy) {
@@ -271,30 +287,46 @@ fun QuestScreen(
 @Composable
 private fun ProfileCard(state: QuestUiState) {
     val profile = state.profile
-    Card(Modifier.fillMaxWidth()) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = profile.levelProgressFraction,
+        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        label = "quest-xp-progress",
+    )
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Adventure Mode", style = MaterialTheme.typography.titleLarge)
             Text(
                 "Level ${profile.level} · ${profile.totalXp} XP",
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.merge(TextStyle(fontFeatureSettings = "tnum")),
             )
             LinearProgressIndicator(
-                progress = { profile.levelProgressFraction },
-                modifier = Modifier.fillMaxWidth(),
+                progress = { animatedProgress },
+                modifier = Modifier.fillMaxWidth().height(8.dp),
+                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                strokeCap = StrokeCap.Round,
             )
             Text(
                 "${profile.xpInCurrentLevel} / ${profile.xpForNextLevel} XP to level ${profile.level + 1}",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.merge(TextStyle(fontFeatureSettings = "tnum")),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            HorizontalDivider()
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text(
                 "${state.activeCount} active · ${profile.questsCompletedCount} completed · " +
                     "${profile.unlockedAchievements.count { it.isUnlocked }} achievements",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.merge(TextStyle(fontFeatureSettings = "tnum")),
             )
             Text(
                 "Local rewards only. Nothing here is a verified or competitive score.",
                 style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -302,7 +334,14 @@ private fun ProfileCard(state: QuestUiState) {
 
 @Composable
 private fun DiscoverCard(state: QuestUiState, viewModel: QuestViewModel) {
-    Card(Modifier.fillMaxWidth()) {
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Discover new quests", style = MaterialTheme.typography.titleMedium)
             Text("Interests (up to 3)", style = MaterialTheme.typography.labelMedium)
@@ -364,7 +403,14 @@ private fun DiscoverCard(state: QuestUiState, viewModel: QuestViewModel) {
 
 @Composable
 private fun QuestCard(quest: Quest, canAccept: Boolean, onOpen: () -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(quest.title, style = MaterialTheme.typography.titleMedium)
             Text(quest.description, style = MaterialTheme.typography.bodySmall)
@@ -392,15 +438,17 @@ private fun QuestCard(quest: Quest, canAccept: Boolean, onOpen: () -> Unit) {
 
 @Composable
 private fun AchievementRow(achievement: Achievement) {
-    Card(
+    OutlinedCard(
         Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.outlinedCardColors(
             containerColor = if (achievement.isUnlocked) {
-                MaterialTheme.colorScheme.primaryContainer
+                MaterialTheme.colorScheme.surfaceContainerHigh
             } else {
-                MaterialTheme.colorScheme.surfaceVariant
+                MaterialTheme.colorScheme.surfaceContainer
             },
         ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(
@@ -745,7 +793,14 @@ private fun FeedbackCard(error: String?, notice: String?, reward: String?, onDis
 
 @Composable
 private fun InfoCard(message: String) {
-    Card(Modifier.fillMaxWidth()) {
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Add, contentDescription = null)
             Text(message, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
