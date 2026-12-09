@@ -1,5 +1,6 @@
 package com.deradoesstuff.wanderlens.core.navigation
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -35,9 +37,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.deradoesstuff.wanderlens.BuildConfig
+import com.deradoesstuff.wanderlens.core.designsystem.AppThemeMode
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutEmptyState
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
+import com.deradoesstuff.wanderlens.core.designsystem.TactileMotion
 import com.deradoesstuff.wanderlens.core.designsystem.WanderLensIcons
+import com.deradoesstuff.wanderlens.core.designsystem.rememberTactileFeedback
 import com.deradoesstuff.wanderlens.core.location.LocationUpdate
 import com.deradoesstuff.wanderlens.core.prefs.UserPrefs
 import com.deradoesstuff.wanderlens.data.local.WanderLensDatabase
@@ -86,7 +91,10 @@ import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WanderLensApp() {
+fun WanderLensApp(
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    onThemeModeChange: (AppThemeMode) -> Unit = {},
+) {
     val nav = rememberNavController()
     val scope = rememberCoroutineScope()
     val entry by nav.currentBackStackEntryAsState()
@@ -312,11 +320,24 @@ fun WanderLensApp() {
         },
         bottomBar = {
             if (selected in Destination.tabs) {
+                val haptics = rememberTactileFeedback()
                 NavigationBar {
                     Destination.tabs.forEach { d ->
+                        val isSelected = selected == d
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (isSelected) 1.15f else 1f,
+                            animationSpec = TactileMotion.popSpring(),
+                            label = "nav-icon-scale-${d.route}",
+                        )
+                        val iconLift by animateFloatAsState(
+                            targetValue = if (isSelected) -3f else 0f,
+                            animationSpec = TactileMotion.snappySpring(),
+                            label = "nav-icon-lift-${d.route}",
+                        )
                         NavigationBarItem(
-                            selected = selected == d,
+                            selected = isSelected,
                             onClick = {
+                                haptics.tick()
                                 nav.navigate(d.route) {
                                     popUpTo(nav.graph.findStartDestination().id) { saveState = true }
                                     launchSingleTop = true
@@ -333,6 +354,11 @@ fun WanderLensApp() {
                                         else -> WanderLensIcons.Journal
                                     },
                                     contentDescription = null,
+                                    modifier = Modifier.graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                        translationY = iconLift
+                                    },
                                 )
                             },
                             label = { Text(d.label) },
@@ -596,6 +622,8 @@ fun WanderLensApp() {
                 // P9.9: local traveler profile with statistics derived from real records.
                 TravelerProfileScreen(
                     viewModel = profileViewModel,
+                    themeMode = themeMode,
+                    onThemeModeChange = onThemeModeChange,
                     onOpenAchievements = {
                         // Achievements live on the Quest tab; jump there rather than duplicate it.
                         openTab(Destination.QUEST)

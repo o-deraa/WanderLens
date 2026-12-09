@@ -10,7 +10,11 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -57,7 +61,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetScaffoldState
 import androidx.compose.material3.rememberStandardBottomSheetState
+import com.deradoesstuff.wanderlens.core.designsystem.TactileMotion
 import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
+import com.deradoesstuff.wanderlens.core.designsystem.rememberTactileFeedback
+import com.deradoesstuff.wanderlens.core.designsystem.tactilePress
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -72,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -686,14 +694,24 @@ private fun SearchBar(
 
 @Composable
 private fun ProfileButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val haptics = rememberTactileFeedback()
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
-        modifier = modifier.size(48.dp),
+        modifier = modifier
+            .size(48.dp)
+            .tactilePress(interactionSource, pressedScale = 0.90f),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 3.dp,
         shadowElevation = 3.dp,
     ) {
-        IconButton(onClick = onClick) {
+        IconButton(
+            onClick = {
+                haptics.tick()
+                onClick()
+            },
+            interactionSource = interactionSource,
+        ) {
             Icon(
                 imageVector = Icons.Default.Person,
                 contentDescription = "Profile",
@@ -886,18 +904,39 @@ private fun LocateMeButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val background = when {
-        !enabled -> MaterialTheme.colorScheme.surfaceVariant
-        isFollowing -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.surface
-    }
-    val contentColor = when {
-        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-        isFollowing -> MaterialTheme.colorScheme.onPrimaryContainer
-        else -> MaterialTheme.colorScheme.primary
-    }
+    val haptics = rememberTactileFeedback()
+    val interactionSource = remember { MutableInteractionSource() }
+    val background by animateColorAsState(
+        targetValue = when {
+            !enabled -> MaterialTheme.colorScheme.surfaceVariant
+            isFollowing -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.surface
+        },
+        animationSpec = tween(180),
+        label = "locate-bg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            isFollowing -> MaterialTheme.colorScheme.onPrimary
+            else -> MaterialTheme.colorScheme.primary
+        },
+        animationSpec = tween(180),
+        label = "locate-fg",
+    )
+    val followScale by animateFloatAsState(
+        targetValue = if (isFollowing) 1.06f else 1f,
+        animationSpec = TactileMotion.popSpring(),
+        label = "locate-scale",
+    )
     Surface(
-        modifier = modifier.size(56.dp),
+        modifier = modifier
+            .size(56.dp)
+            .tactilePress(interactionSource, pressedScale = 0.90f)
+            .graphicsLayer {
+                scaleX = followScale
+                scaleY = followScale
+            },
         shape = CircleShape,
         color = background,
         tonalElevation = 3.dp,
@@ -906,7 +945,16 @@ private fun LocateMeButton(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = {
+                        haptics.clack()
+                        onClick()
+                    },
+                )
                 .semantics {
                     contentDescription =
                         if (isFollowing) "Following your position" else "Centre on your position"
@@ -1213,6 +1261,44 @@ private fun ExploreDefaultContent(
                 }
             }
         } else if (selectedPlace != null) {
+            // Compact photo card matching Figma's Explore peek card for a focused place.
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PlacePhotoImage(
+                        place = selectedPlace,
+                        contentDescription = selectedPlace.displayTitle,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = selectedPlace.displayTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (selectedPlace.formattedAddress.isNotBlank()) {
+                            Text(
+                                text = selectedPlace.formattedAddress,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
             // A selected place is the guide's destination; the guide reads provider data.
             OutlinedButton(onClick = { onGuide(selectedPlace) }, modifier = Modifier.fillMaxWidth()) {
                 Text("Tour Guide · ${selectedPlace.displayTitle}")

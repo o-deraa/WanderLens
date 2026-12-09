@@ -3,12 +3,14 @@ package com.deradoesstuff.wanderlens.core.designsystem
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -156,6 +158,19 @@ val WanderLensShapes = Shapes(
     extraLarge = RoundedCornerShape(24.dp),
 )
 
+/** User-selectable theme preference persisted locally on device. */
+enum class AppThemeMode(val wire: String, val label: String) {
+    SYSTEM("system", "System"),
+    LIGHT("light", "Light"),
+    DARK("dark", "Dark"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): AppThemeMode =
+            entries.firstOrNull { it.wire.equals(raw, ignoreCase = true) } ?: SYSTEM
+    }
+}
+
 @Composable
 fun WanderLensTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     val colors: ColorScheme = if (dark) DarkColors else LightColors
@@ -163,6 +178,11 @@ fun WanderLensTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable 
         colorScheme = colors,
         typography = WanderLensTypography,
         shapes = WanderLensShapes,
-        content = content,
-    )
+    ) {
+        // MaterialTheme alone does not set LocalContentColor; providing onBackground here
+        // ensures plain Text/Icon inside Box/Column always adapts dynamically to light/dark mode.
+        CompositionLocalProvider(LocalContentColor provides colors.onBackground) {
+            content()
+        }
+    }
 }

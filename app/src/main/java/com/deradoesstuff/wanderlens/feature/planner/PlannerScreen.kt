@@ -1,7 +1,9 @@
 package com.deradoesstuff.wanderlens.feature.planner
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +37,10 @@ import com.deradoesstuff.wanderlens.core.designsystem.LocationSharePill
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutAvatar
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMascot
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
+import com.deradoesstuff.wanderlens.core.designsystem.TactileMotion
 import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
+import com.deradoesstuff.wanderlens.core.designsystem.rememberTactileFeedback
+import com.deradoesstuff.wanderlens.core.designsystem.tactilePress
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -50,8 +55,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -711,18 +718,45 @@ private fun InputBar(
                                 disabledIndicatorColor = Color.Transparent,
                             ),
                         )
+                        val haptics = rememberTactileFeedback()
+                        val actionInteraction = remember { MutableInteractionSource() }
+                        val actionReadyScale by animateFloatAsState(
+                            targetValue = if (state.canSend || state.isSending) 1f else 0.86f,
+                            animationSpec = TactileMotion.popSpring(),
+                            label = "send-ready-scale",
+                        )
                         if (state.isSending) {
                             FilledIconButton(
-                                onClick = onCancel,
-                                modifier = Modifier.size(40.dp),
+                                onClick = {
+                                    haptics.tick()
+                                    onCancel()
+                                },
+                                interactionSource = actionInteraction,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .tactilePress(actionInteraction, pressedScale = 0.88f)
+                                    .graphicsLayer {
+                                        scaleX = actionReadyScale
+                                        scaleY = actionReadyScale
+                                    },
                             ) {
                                 Icon(Icons.Default.Close, contentDescription = "Cancel request")
                             }
                         } else {
                             FilledIconButton(
-                                onClick = onSend,
+                                onClick = {
+                                    haptics.confirm()
+                                    onSend()
+                                },
                                 enabled = state.canSend,
-                                modifier = Modifier.size(40.dp),
+                                interactionSource = actionInteraction,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .tactilePress(actionInteraction, pressedScale = 0.88f)
+                                    .graphicsLayer {
+                                        scaleX = actionReadyScale
+                                        scaleY = actionReadyScale
+                                    },
                             ) {
                                 Icon(
                                     Icons.AutoMirrored.Filled.Send,

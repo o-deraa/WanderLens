@@ -2,14 +2,19 @@ package com.deradoesstuff.wanderlens.feature.onboarding
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
@@ -37,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -53,6 +60,9 @@ import androidx.compose.ui.unit.dp
 import com.deradoesstuff.wanderlens.R
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMascot
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
+import com.deradoesstuff.wanderlens.core.designsystem.TactileMotion
+import com.deradoesstuff.wanderlens.core.designsystem.rememberTactileFeedback
+import com.deradoesstuff.wanderlens.core.designsystem.tactilePress
 import com.deradoesstuff.wanderlens.domain.model.QuestCategory
 import com.deradoesstuff.wanderlens.feature.quest.QuestViewModel
 
@@ -84,7 +94,12 @@ fun OnboardingScreen(
         step = (step - 1).coerceAtLeast(0)
     }
 
-    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+    ) {
+        Box(Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = step,
             transitionSpec = {
@@ -119,6 +134,7 @@ fun OnboardingScreen(
                 .padding(top = 12.dp),
             onPhoto = step == 0,
         )
+        }
     }
 }
 
@@ -126,12 +142,23 @@ fun OnboardingScreen(
 private fun Dots(step: Int, modifier: Modifier, onPhoto: Boolean) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         repeat(STEPS) { i ->
+            val active = i == step
             val tint = if (onPhoto) Color.White else MaterialTheme.colorScheme.primary
+            val dotWidth by animateDpAsState(
+                targetValue = if (active) 24.dp else 8.dp,
+                animationSpec = TactileMotion.popSpring(),
+                label = "pager-dot-width-$i",
+            )
+            val dotColor by animateColorAsState(
+                targetValue = tint.copy(alpha = if (active) 1f else 0.35f),
+                animationSpec = tween(200),
+                label = "pager-dot-color-$i",
+            )
             Box(
                 Modifier
-                    .size(width = if (i == step) 22.dp else 8.dp, height = 8.dp)
+                    .size(width = dotWidth, height = 8.dp)
                     .clip(CircleShape)
-                    .background(tint.copy(alpha = if (i == step) 1f else 0.35f)),
+                    .background(dotColor),
             )
         }
     }
@@ -175,13 +202,21 @@ private fun Welcome(onNext: () -> Unit) {
                 color = Color.White.copy(alpha = 0.85f),
             )
             Spacer(Modifier.height(4.dp))
+            val haptics = rememberTactileFeedback()
+            val interactionSource = remember { MutableInteractionSource() }
             Button(
-                onClick = onNext,
+                onClick = {
+                    haptics.clack()
+                    onNext()
+                },
+                interactionSource = interactionSource,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = Color.White,
                     contentColor = Color(0xFF121212),
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .tactilePress(interactionSource),
             ) { Text("Get started") }
             Text(
                 "Photo: Bahnfrend, CC BY-SA 4.0, via Wikimedia Commons",
@@ -234,10 +269,34 @@ private fun InterestsStep(
                 }
             }
         }
+        val haptics = rememberTactileFeedback()
+        val nextInteraction = remember { MutableInteractionSource() }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(onClick = onBack) { Text("Back") }
-            Button(onClick = onNext, modifier = Modifier.weight(1f)) {
-                Text(if (selected.isEmpty()) "Skip" else "Continue")
+            TextButton(onClick = {
+                haptics.tick()
+                onBack()
+            }) { Text("Back") }
+            Button(
+                onClick = {
+                    haptics.clack()
+                    onNext()
+                },
+                interactionSource = nextInteraction,
+                modifier = Modifier
+                    .weight(1f)
+                    .tactilePress(nextInteraction),
+            ) {
+                AnimatedContent(
+                    targetState = selected.size,
+                    transitionSpec = {
+                        val dir = if (targetState > initialState) -1 else 1
+                        (slideInVertically(tween(180)) { dir * it / 2 } + fadeIn(tween(150))) togetherWith
+                            (slideOutVertically(tween(140)) { -dir * it / 2 } + fadeOut(tween(120)))
+                    },
+                    label = "interests-cta-count",
+                ) { count ->
+                    Text(if (count == 0) "Skip" else "Continue · $count picked")
+                }
             }
         }
     }
@@ -274,9 +333,23 @@ private fun PrivacyStep(onDone: () -> Unit, onBack: () -> Unit) {
                 textAlign = TextAlign.Center,
             )
         }
+        val haptics = rememberTactileFeedback()
+        val doneInteraction = remember { MutableInteractionSource() }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextButton(onClick = onBack) { Text("Back") }
-            Button(onClick = onDone, modifier = Modifier.weight(1f)) { Text("Start exploring") }
+            TextButton(onClick = {
+                haptics.tick()
+                onBack()
+            }) { Text("Back") }
+            Button(
+                onClick = {
+                    haptics.confirm()
+                    onDone()
+                },
+                interactionSource = doneInteraction,
+                modifier = Modifier
+                    .weight(1f)
+                    .tactilePress(doneInteraction),
+            ) { Text("Start exploring") }
         }
     }
 }

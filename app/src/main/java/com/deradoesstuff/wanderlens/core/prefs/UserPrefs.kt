@@ -3,6 +3,7 @@ package com.deradoesstuff.wanderlens.core.prefs
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.content.edit
+import com.deradoesstuff.wanderlens.core.designsystem.AppThemeMode
 import com.deradoesstuff.wanderlens.domain.model.QuestCategory
 
 /**
@@ -31,6 +32,10 @@ class UserPrefs internal constructor(private val prefs: SharedPreferences) {
             .toSet()
         set(value) = prefs.edit { putStringSet(KEY_INTERESTS, value.map { it.name }.toSet()) }
 
+    var themeMode: AppThemeMode
+        get() = AppThemeMode.fromWire(prefs.getString(KEY_THEME_MODE, null))
+        set(value) = prefs.edit { putString(KEY_THEME_MODE, value.wire) }
+
     fun clearProfile() = prefs.edit {
         remove(KEY_NAME)
         remove(KEY_INTERESTS)
@@ -43,5 +48,6 @@ class UserPrefs internal constructor(private val prefs: SharedPreferences) {
         private const val KEY_ONBOARDED = "onboarded"
         private const val KEY_NAME = "display_name"
         private const val KEY_INTERESTS = "interests"
+        private const val KEY_THEME_MODE = "theme_mode"
     }
 }
