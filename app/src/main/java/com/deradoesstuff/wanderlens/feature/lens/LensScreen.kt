@@ -101,6 +101,8 @@ fun LensScreen(
     onViewOnMap: (GeoPoint, String) -> Unit = { _, _ -> },
     /** Append a provider-backed landmark to the active trip. */
     onAddToTrip: (LandmarkCandidate) -> Unit = {},
+    /** Open the Tour Guide for a user-confirmed, provider-backed landmark match. */
+    onOpenGuide: (LandmarkCandidate) -> Unit = {},
     viewModel: LensViewModel = defaultLensViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -272,6 +274,7 @@ fun LensScreen(
                     onAddToTrip(candidate)
                     viewModel.onAddedToTrip(candidate.name)
                 },
+                onOpenGuide = onOpenGuide,
             )
         }
     }
@@ -423,6 +426,7 @@ private fun ImageStage(
     onCopyTranslation: (String) -> Unit,
     onViewOnMap: (GeoPoint, String) -> Unit,
     onAddToTrip: (LandmarkCandidate) -> Unit,
+    onOpenGuide: (LandmarkCandidate) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -555,7 +559,7 @@ private fun ImageStage(
                             }
                         }
                         state.landmarkMatch?.let { match ->
-                            item { LandmarkMatchView(match, onViewOnMap, onAddToTrip) }
+                            item { LandmarkMatchView(match, onViewOnMap, onAddToTrip, onOpenGuide) }
                         }
                     }
 

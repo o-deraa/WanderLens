@@ -9,8 +9,9 @@ Android-only app, Kotlin + Jetpack Compose, single `:app` module.
 **Implemented: a real MapLibre map (Default/Satellite layers), foreground GPS
 location, device sensors/compass, the P3 geospatial services (search, nearby POIs,
 place details, routing), the P4 Python AI backend in `backend/`, the P5 Smart Explore
-and Adventure Planner, and the P6.1–P6.3 Travel Lens (camera, gallery, image analysis).**
-Persistence, visual-to-place map search, the tour guide and quests remain placeholders.
+and Adventure Planner, the P6.1–P6.3 Travel Lens (camera, gallery, image analysis), and
+the P7 Personal Tour Guide (contextual guide, native TTS narration, destination-scoped Q&A).**
+Persistence, visual-to-place map search and quests remain placeholders.
 
 ---
 
@@ -146,8 +147,15 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
   [P6_FINAL_VERIFICATION_REPORT.md](docs/P6_FINAL_VERIFICATION_REPORT.md).
 
 ### Placeholder only
-- **Quest**, **Trips**, **Profile**, **Guide** — all render the shared `FeatureScreen`
-  placeholder. No logic behind them.
+- **Quest**, **Trips**, **Profile** — render the shared `FeatureScreen` placeholder. No logic
+  behind them. (**Guide** is implemented; see below.)
+
+### Partially implemented (P7)
+- **Guide** — the P7 Personal Tour Guide is implemented: a narrated guide per destination,
+  generated from the place the user selected in Explore, confirmed in Lens, or picked from a
+  trip. Native TextToSpeech narration, destination-scoped Q&A, and Discover Nearby. Opened
+  from Explore, Lens and the Trip surface rather than a bottom tab. See
+  [P7_PERSONAL_TOUR_GUIDE_REPORT.md](docs/P7_PERSONAL_TOUR_GUIDE_REPORT.md).
 
 ### Not implemented
 - Visual-to-place map search, local persistence, authentication.
@@ -159,9 +167,9 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 | Check | Status |
 |---|---|
 | `:app:assembleDebug` | PASS (via Gradle Wrapper) |
-| `:app:testDebugUnitTest` | PASS — 334 tests, 0 failures (P6.8) |
+| `:app:testDebugUnitTest` | PASS — 357 tests, 0 failures (P7) |
 | `:app:lintDebug` | PASS — 0 errors, 22 warnings (pre-existing dependency/targetSdk notices) |
-| Backend `pytest` | PASS — 358 tests, 0 failures (P6.8) |
+| Backend `pytest` | PASS — 376 tests, 0 failures (P7) |
 | Device smoke test (P1 navigation, theme, edge-to-edge) | PASS — confirmed by the project owner on a physical device |
 | Device smoke test (P2.1 map, gestures, marker, camera controls) | PASS — 15 checks confirmed by the project owner |
 | Device smoke test (P2.2/P2.3 location) | **PARTIAL** — app installs, launches and renders the map + permission banner without crashing; permission grant, user dot, accuracy circle and follow mode are **not yet verified at runtime** |
@@ -202,6 +210,8 @@ Copy-Item .env.example .env      # add GEMINI_API_KEY and GEOAPIFY_API_KEY
 | POST | `/api/v1/ai/vision/follow-up` | Travel Lens: one question about the current image (P6.7) |
 | POST | `/api/v1/ai/vision/landmark/match` | Travel Lens: resolve a landmark name against provider records (P6.4) |
 | POST | `/api/v1/ai/vision/restaurants` | Travel Lens: restaurants that may be relevant to a dish (P6.5) |
+| POST | `/api/v1/ai/guide/generate` | Personal Tour Guide: narrated guide for one destination (P7.0–P7.2) |
+| POST | `/api/v1/ai/guide/follow-up` | Personal Tour Guide: one question about the guided destination (P7.4) |
 
 * Gemini Developer API **free tier only** (default `gemini-3.8-flash`,
   alternative `gemini-3.1-flash-lite`). No billing, no paid fallback.

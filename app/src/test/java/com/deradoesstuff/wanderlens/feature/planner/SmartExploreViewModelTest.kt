@@ -114,6 +114,27 @@ class SmartExploreViewModelTest {
             maxResults: Int,
         ): AiResult<com.deradoesstuff.wanderlens.domain.model.RestaurantSuggestions> =
             AiResult.Failure(AiError.Unavailable("not used in this test"))
+
+        override suspend fun generateGuide(
+            destination: com.deradoesstuff.wanderlens.domain.model.GuideDestination,
+            language: String,
+            depth: com.deradoesstuff.wanderlens.domain.model.GuideDepth,
+            interests: List<com.deradoesstuff.wanderlens.domain.model.GuideInterest>,
+            location: GeoPoint?,
+            locationLabel: String?,
+            stops: List<String>,
+        ): AiResult<com.deradoesstuff.wanderlens.domain.model.TourGuide> =
+            AiResult.Failure(AiError.Unavailable("not used in this test"))
+
+        override suspend fun guideFollowUp(
+            destination: com.deradoesstuff.wanderlens.domain.model.GuideDestination,
+            question: String,
+            language: String,
+            depth: com.deradoesstuff.wanderlens.domain.model.GuideDepth,
+            interests: List<com.deradoesstuff.wanderlens.domain.model.GuideInterest>,
+            history: List<AiMessage>,
+        ): AiResult<com.deradoesstuff.wanderlens.domain.model.GuideAnswer> =
+            AiResult.Failure(AiError.Unavailable("not used in this test"))
     }
 
     private fun viewModel(

@@ -568,7 +568,7 @@ class ExploreViewModel(
         _selectedPlace.value = place
         _selectedPoint.value = place.point
         _camera.value = _camera.value.centeredOn(place.point, FOLLOW_ZOOM)
-        _uiMode.value = ExploreUiMode.EXPLORE
+        _uiMode.value = ExploreUiMode.PLACE_DETAILS
     }
 
     /**

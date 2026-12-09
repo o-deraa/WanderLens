@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,6 +30,8 @@ fun PlaceDetailsContent(
     headingSummary: String,
     onClearSelection: () -> Unit,
     onResetRegion: () -> Unit,
+    /** Open the Tour Guide for the selected place, the natural action from place details. */
+    onGuide: (Place?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -88,6 +91,13 @@ fun PlaceDetailsContent(
                 TextButton(onClick = onClearSelection) {
                     Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
                     Text("Clear", modifier = Modifier.padding(start = 4.dp))
+                }
+            }
+            // Place details is where a searched place actually lands, so the guide entry
+            // point belongs here too, not only in the empty Explore state.
+            if (selectedPlace != null) {
+                OutlinedButton(onClick = { onGuide(selectedPlace) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Tour Guide · ${selectedPlace.displayTitle}")
                 }
             }
         }

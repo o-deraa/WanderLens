@@ -67,6 +67,7 @@ import com.deradoesstuff.wanderlens.domain.model.AiRole
 import com.deradoesstuff.wanderlens.domain.model.AiRoute
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.ItineraryOverlay
+import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
 import com.deradoesstuff.wanderlens.domain.model.VerifiedPlace
 import com.deradoesstuff.wanderlens.domain.model.isRetryable
 import com.deradoesstuff.wanderlens.domain.model.isRetryable
@@ -88,6 +89,8 @@ fun PlannerScreen(
     onViewPlaceOnMap: (VerifiedPlace) -> Unit = {},
     /** Show a generated itinerary's route on the Explore map. */
     onViewRoute: (ItineraryOverlay) -> Unit = {},
+    /** Open the Tour Guide for one of the trip's destinations. */
+    onOpenGuide: (PlaceRecommendation) -> Unit = {},
     viewModel: PlannerViewModel = defaultPlannerViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -179,6 +182,7 @@ fun PlannerScreen(
                 onAddStops = { viewModel.setMode(PlannerMode.EXPLORE) },
                 onNewTrip = { viewModel.newTrip() },
                 onClearStops = { viewModel.clearTrip() },
+                onOpenGuide = onOpenGuide,
                 modifier = Modifier.weight(1f),
             )
             return@Column

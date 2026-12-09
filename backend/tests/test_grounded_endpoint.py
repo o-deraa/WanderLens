@@ -221,4 +221,7 @@ def test_openapi_exposes_all_endpoints() -> None:
         "/api/v1/ai/vision/follow-up",
         "/api/v1/ai/vision/landmark/match",
         "/api/v1/ai/vision/restaurants",
+        # P7 tour guide.
+        "/api/v1/ai/guide/generate",
+        "/api/v1/ai/guide/follow-up",
     }

@@ -136,7 +136,8 @@ private val CompactHeightThreshold = 480.dp
 @Composable
 fun ExploreScreen(
     onPlanner: () -> Unit,
-    onGuide: () -> Unit,
+    /** Open the Tour Guide for a place, or with no destination from the empty state. */
+    onGuide: (com.deradoesstuff.wanderlens.domain.model.Place?) -> Unit,
     onProfile: () -> Unit,
     focusRequest: ExploreRequest? = null,
     onFocusConsumed: () -> Unit = {},
@@ -982,7 +983,7 @@ private fun ExploreSheet(
     onSearchOrigin: () -> Unit,
     onUseMyLocationAsOrigin: () -> Unit,
     onPlanner: () -> Unit,
-    onGuide: () -> Unit,
+    onGuide: (com.deradoesstuff.wanderlens.domain.model.Place?) -> Unit,
     onResetRegion: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1089,6 +1090,7 @@ private fun ExploreSheet(
                                 headingSummary = headingSummary,
                                 onClearSelection = onClearSelection,
                                 onResetRegion = onResetRegion,
+                                onGuide = onGuide,
                             )
                         }
                         ExploreUiMode.ROUTE_PLANNING -> {
@@ -1171,13 +1173,13 @@ private fun ExploreDefaultContent(
     headingSummary: String,
     onClearSelection: () -> Unit,
     onPlanner: () -> Unit,
-    onGuide: () -> Unit,
+    onGuide: (com.deradoesstuff.wanderlens.domain.model.Place?) -> Unit,
     onResetRegion: () -> Unit,
 ) {
     Column(
-        Modifier
-            .padding(top = 10.dp, bottom = 24.dp)
-            .verticalScroll(rememberScrollState()),
+        // The enclosing Box already owns vertical scrolling. A second verticalScroll here
+        // measured it under infinite height constraints and crashed the screen.
+        Modifier.padding(top = 10.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (selectedPoint == null && selectedPlace == null) {
@@ -1190,9 +1192,14 @@ private fun ExploreDefaultContent(
                 OutlinedButton(onClick = onPlanner, modifier = Modifier.weight(1f)) {
                     Text("AI Planner")
                 }
-                OutlinedButton(onClick = onGuide, modifier = Modifier.weight(1f)) {
+                OutlinedButton(onClick = { onGuide(null) }, modifier = Modifier.weight(1f)) {
                     Text("Tour Guide")
                 }
+            }
+        } else if (selectedPlace != null) {
+            // A selected place is the guide's destination; the guide reads provider data.
+            OutlinedButton(onClick = { onGuide(selectedPlace) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Tour Guide · ${selectedPlace.displayTitle}")
             }
         }
         Text(

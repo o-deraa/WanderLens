@@ -9,8 +9,13 @@ import com.deradoesstuff.wanderlens.domain.model.Itinerary
 import com.deradoesstuff.wanderlens.domain.model.ItineraryDestination
 import com.deradoesstuff.wanderlens.domain.model.RecommendationResult
 import com.deradoesstuff.wanderlens.domain.model.FollowUpAnswer
+import com.deradoesstuff.wanderlens.domain.model.GuideAnswer
+import com.deradoesstuff.wanderlens.domain.model.GuideDestination
+import com.deradoesstuff.wanderlens.domain.model.GuideDepth
+import com.deradoesstuff.wanderlens.domain.model.GuideInterest
 import com.deradoesstuff.wanderlens.domain.model.LandmarkMatch
 import com.deradoesstuff.wanderlens.domain.model.RestaurantSuggestions
+import com.deradoesstuff.wanderlens.domain.model.TourGuide
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.model.VerifiedPlace
 import com.deradoesstuff.wanderlens.domain.model.VisionAnalysis
@@ -133,4 +138,35 @@ interface AiRepository {
         locationLabel: String? = null,
         maxResults: Int = 5,
     ): AiResult<RestaurantSuggestions>
+
+    /**
+     * P7: generate a narrated guide for one destination.
+     *
+     * [location] is only sent when the user explicitly shared it. [stops] is the active trip's
+     * context, so the guide can place the destination among the user's other stops.
+     */
+    suspend fun generateGuide(
+        destination: GuideDestination,
+        language: String = "English",
+        depth: GuideDepth = GuideDepth.STANDARD,
+        interests: List<GuideInterest> = emptyList(),
+        location: GeoPoint? = null,
+        locationLabel: String? = null,
+        stops: List<String> = emptyList(),
+    ): AiResult<TourGuide>
+
+    /**
+     * P7.4: one question about the *same* destination.
+     *
+     * [history] is this destination's own bounded transcript; the app clears it when the
+     * guide changes, so context can never cross destinations.
+     */
+    suspend fun guideFollowUp(
+        destination: GuideDestination,
+        question: String,
+        language: String = "English",
+        depth: GuideDepth = GuideDepth.STANDARD,
+        interests: List<GuideInterest> = emptyList(),
+        history: List<AiMessage> = emptyList(),
+    ): AiResult<GuideAnswer>
 }

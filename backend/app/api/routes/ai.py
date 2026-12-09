@@ -28,6 +28,12 @@ from app.schemas.ai import (
     TokenUsageResponse,
 )
 from app.schemas.grounded import GroundedChatRequest, GroundedChatResponse
+from app.schemas.guide import (
+    GuideFollowUpRequest,
+    GuideFollowUpResponse,
+    GuideGenerationRequest,
+    GuideResponse,
+)
 from app.schemas.itinerary import ItineraryGenerationRequest, ItineraryResponse
 from app.schemas.recommendations import (
     IntentBasedRecommendationRequest,
@@ -59,6 +65,7 @@ from app.services.ai.contract import (
     TextGenerationRequest,
 )
 from app.services.ai.itinerary import ItineraryService
+from app.services.ai.guide import GuideService
 from app.services.ai.orchestrator import GroundedOrchestrator
 from app.services.ai.recommend import RecommendationService
 from app.services.ai.router import ProviderRouter
@@ -151,6 +158,7 @@ async def ai_status(
             "grounded_chat": enabled and geospatial,
             # P6.3: vision is available whenever at least one provider is configured.
             "multimodal": enabled,
+            "tour_guide": enabled,
             "provider_fallback": enabled and settings.ai_fallback_enabled,
         },
         limits=limits,
@@ -562,6 +570,68 @@ async def ai_itinerary(
                 "fallback_used": False,
             }
         )
+
+    provider, model, fallback_used = _route_metadata(provider_router)
+    return response.model_copy(
+        update={
+            "request_id": request_id_of(request),
+            "provider": provider or "gemini",
+            "model": model or response.model,
+            "fallback_used": fallback_used,
+        }
+    )
+
+@router.post(
+    "/guide/generate",
+    response_model=GuideResponse,
+    summary="Personal tour guide for one destination",
+)
+async def ai_guide_generate(
+    payload: GuideGenerationRequest,
+    request: Request,
+    service: AiServiceDep,
+    configured: AiConfiguredDep,
+    geoapify: GeoapifyDep,
+    provider_router: ProviderRouterDep,
+) -> GuideResponse:
+    """Generate a narrated guide. The destination identity is resolved by the provider."""
+    if not configured:
+        raise ApiError(503, ErrorCode.AI_UNAVAILABLE, _UNAVAILABLE_REASON)
+
+    guide = GuideService(ai_service=service, geoapify=geoapify)
+    async with _scope(provider_router):
+        response = await guide.generate(payload)
+
+    provider, model, fallback_used = _route_metadata(provider_router)
+    return response.model_copy(
+        update={
+            "request_id": request_id_of(request),
+            "provider": provider or "gemini",
+            "model": model or response.model,
+            "fallback_used": fallback_used,
+        }
+    )
+
+@router.post(
+    "/guide/follow-up",
+    response_model=GuideFollowUpResponse,
+    summary="One question about the destination the guide describes",
+)
+async def ai_guide_follow_up(
+    payload: GuideFollowUpRequest,
+    request: Request,
+    service: AiServiceDep,
+    configured: AiConfiguredDep,
+    geoapify: GeoapifyDep,
+    provider_router: ProviderRouterDep,
+) -> GuideFollowUpResponse:
+    """Destination-scoped Q&A. History is the caller's own bounded transcript."""
+    if not configured:
+        raise ApiError(503, ErrorCode.AI_UNAVAILABLE, _UNAVAILABLE_REASON)
+
+    guide = GuideService(ai_service=service, geoapify=geoapify)
+    async with _scope(provider_router):
+        response = await guide.follow_up(payload)
 
     provider, model, fallback_used = _route_metadata(provider_router)
     return response.model_copy(

@@ -120,6 +120,26 @@ class ExploreViewModelGeospatialTest {
     }
 
     @Test
+    fun selectingAPlaceEntersPlaceDetailsSoTheGuideButtonIsReachable() = runTest {
+        // The Tour Guide entry point lives in the place-details sheet. A searched place goes
+        // straight to PLACE_DETAILS, so the guide button must be reachable from there too —
+        // it was missing, which made the button invisible on the normal search flow.
+        val vm = ExploreViewModel(locationProvider = FakeLocationProvider())
+
+        vm.selectPlace(
+            Place(
+                id = "p1",
+                name = "Surabaya Submarine",
+                formattedAddress = "Jl. Pemuda 39, Surabaya",
+                point = GeoPoint(-7.2655, 112.7508),
+            ),
+        )
+
+        assertEquals(ExploreUiMode.PLACE_DETAILS, vm.uiMode.value)
+        assertEquals("Surabaya Submarine", vm.selectedPlace.value?.name)
+    }
+
+    @Test
     fun selectCategoryTriggersNearbySearch() = runTest {
         val placeRepo = FakePlaceRepository()
         val vm = ExploreViewModel(

@@ -203,8 +203,50 @@
   block gallery selection (the Photo Picker needs no permission). No microphone, no
   background camera, no storage permission. Release the camera whenever Lens is not visible.
 - Add to Trip appends through the existing draft action, so duplicate prevention and the
-  10-waypoint ceiling still apply. Never replace the itinerary. No Tour Guide or Save
-  Discovery controls exist in Lens; those are P7/P9.
+  10-waypoint ceiling still apply. Never replace the itinerary. No Save Discovery controls
+  exist in Lens; those are P9. (The Tour Guide entry point exists as of P7.)
+
+## Personal Tour Guide (P7)
+- `POST /api/v1/ai/guide/generate` and `POST /api/v1/ai/guide/follow-up` are the guide
+  endpoints. Discover Nearby reuses `/ai/recommendations`, not a new endpoint.
+- **The destination is resolved, not trusted.** The backend asks Geoapify for the record; a
+  place it cannot resolve is kept with `origin="claimed"` and empty attribution, with a
+  warning and a limitation. The model never supplies a coordinate, and `attribution` is
+  never stamped on a claimed destination.
+- **History and culture are AI explanation, not provider fact.** `EXPLANATION_LIMITATION`
+  is attached to every guide. Provider attribution exists only for the place record.
+  Opening hours are copied from the provider or absent — never synthesised. No prices,
+  ratings, accessibility or current-condition claims.
+- The guide system instruction is server-controlled (`build_guide_instruction` /
+  `build_guide_follow_up_instruction`). A client may send only `language`, `depth`
+  (`short|standard|detailed`) and validated `interests` (history/culture/architecture/
+  nature/food); `extra="forbid"` rejects anything else, including a system instruction.
+- Model output is untrusted: `GuideBody`/`GuideAnswer` coerce a list where a string was
+  asked for, a dict-of-bullets where a list was asked for, a heading→paragraph map or a list
+  of strings where narration sections were asked for, and truncate an extra bullet rather
+  than rejecting the whole guide.
+- **Audio is native TextToSpeech only** — no external or paid voice service. `Narrator` is
+  the interface, `GuideSpeaker` the platform implementation; the ViewModel owns playback
+  state so the state machine is JVM-testable. Only on-device voices are used: a missing
+  language is reported as `UNAVAILABLE`, never silently switched to a network voice, and the
+  written guide stays usable.
+- Playback never calls the repository. Replay is proven by a ViewModel test counting
+  `generateGuide` calls around several playback actions. Long text is split at sentence
+  boundaries by `GuideSpeech.chunksFor`.
+- The manifest declares `<queries><intent><action android:name="android.intent.action.TTS_SERVICE"/>
+  </intent></queries>` for Android 11+ package visibility. Do not remove it.
+- **A guide is scoped to one destination.** Starting a new destination clears the guide and
+  the Q&A transcript, so nothing leaks across places. History on the wire is bounded to 10
+  messages, matching the backend.
+- **The itinerary is context, not the guide's order.** `GuideRequest` carries the trip's
+  ordered stops so Previous/Next move between them and the header shows "Stop N of M".
+  Nothing is ever marked visited by proximity; moving stops is an explicit user action.
+- Location sharing is a `Switch`, off by default. The ViewModel reads the fix only inside a
+  request that uses it; a GPS update never triggers an AI call or a provider search.
+- Guide is `Destination.GUIDE`, not a bottom-navigation tab. Start actions live in Explore
+  (selected place), Lens (confirmed landmark candidate) and the Trip stop rows. Back is a
+  plain `popBackStack`; the originating surface keeps its state. Do not route through
+  `selectPlace` (the deferred P3 current-location crash path).
 
 ## Mandatory Development Workflow
 

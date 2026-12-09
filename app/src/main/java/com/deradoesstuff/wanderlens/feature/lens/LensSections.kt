@@ -157,6 +157,7 @@ internal fun LandmarkMatchView(
     match: LandmarkMatch,
     onViewOnMap: (GeoPoint, String) -> Unit,
     onAddToTrip: (LandmarkCandidate) -> Unit,
+    onOpenGuide: (LandmarkCandidate) -> Unit = {},
 ) {
     Column {
         HorizontalDivider()
@@ -178,7 +179,7 @@ internal fun LandmarkMatchView(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         match.candidates.forEach { candidate ->
-            CandidateRow(candidate, onViewOnMap, onAddToTrip)
+            CandidateRow(candidate, onViewOnMap, onAddToTrip, onOpenGuide)
         }
         match.warnings.forEach { warning -> InfoNote(warning) }
     }
@@ -189,6 +190,7 @@ private fun CandidateRow(
     candidate: LandmarkCandidate,
     onViewOnMap: (GeoPoint, String) -> Unit,
     onAddToTrip: (LandmarkCandidate) -> Unit,
+    onOpenGuide: (LandmarkCandidate) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Text(candidate.name, style = MaterialTheme.typography.titleSmall)
@@ -214,6 +216,8 @@ private fun CandidateRow(
                 Text("View on map")
             }
             TextButton(onClick = { onAddToTrip(candidate) }) { Text("Add to trip") }
+            // A user-confirmed, provider-backed match is a valid guide destination.
+            TextButton(onClick = { onOpenGuide(candidate) }) { Text("Tour guide") }
         }
     }
 }

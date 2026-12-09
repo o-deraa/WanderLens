@@ -34,12 +34,19 @@ import com.deradoesstuff.wanderlens.data.location.FusedLocationProviderImpl
 import com.deradoesstuff.wanderlens.data.repository.BackendAiRepository
 import com.deradoesstuff.wanderlens.domain.model.Place
 import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
+import com.deradoesstuff.wanderlens.domain.model.GuideDestination
+import com.deradoesstuff.wanderlens.domain.model.GuidePlaceOrigin
 import com.deradoesstuff.wanderlens.core.location.LocationUpdate
 import com.deradoesstuff.wanderlens.feature.explore.ExploreScreen
+import com.deradoesstuff.wanderlens.feature.guide.GuideSpeaker
+import com.deradoesstuff.wanderlens.feature.guide.TourGuideScreen
+import com.deradoesstuff.wanderlens.feature.guide.TourGuideViewModel
 import com.deradoesstuff.wanderlens.feature.lens.LensScreen
+import com.deradoesstuff.wanderlens.feature.planner.PlannerMode
 import com.deradoesstuff.wanderlens.feature.planner.PlannerScreen
 import com.deradoesstuff.wanderlens.feature.planner.PlannerViewModel
 import com.deradoesstuff.wanderlens.feature.planner.addToTrip
+import com.deradoesstuff.wanderlens.feature.planner.setMode
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.first
@@ -62,6 +69,10 @@ fun WanderLensApp() {
     var itineraryRequest by remember { mutableStateOf<ItineraryMapRequest?>(null) }
     var requestSeq by remember { mutableLongStateOf(0L) }
 
+    // One-shot "open the tour guide for this destination" request. Held here so the
+    // originating Explore/Lens/Planner state survives the navigation.
+    var guideRequest by remember { mutableStateOf<GuideRequest?>(null) }
+
     // Hoisted so the Lens tab can append to the same authoritative trip collection the
     // Planner edits. Sharing one instance is what keeps "Add to trip" additive rather
     // than starting a second itinerary.
@@ -79,6 +90,24 @@ fun WanderLensApp() {
                         .let { (it as LocationUpdate.Fix).location.point }
                 }
             },
+        ),
+    )
+    // Hoisted to app scope so generated guide state (sections, audio, Q&A, nearby) survives
+    // tab switches and map viewing without wasting AI credits on re-fetches.
+    val guideViewModel: TourGuideViewModel = viewModel(
+        factory = TourGuideViewModel.factory(
+            repository = BackendAiRepository(
+                configuredBaseUrl = BuildConfig.AI_BACKEND_BASE_URL,
+            ),
+            locationSource = {
+                val provider = FusedLocationProviderImpl(appContext)
+                withTimeoutOrNull(5.seconds) {
+                    provider.locationUpdates()
+                        .first { it is LocationUpdate.Fix }
+                        .let { (it as LocationUpdate.Fix).location.point }
+                }
+            },
+            narrator = remember { GuideSpeaker(appContext) },
         ),
     )
 
@@ -161,7 +190,22 @@ fun WanderLensApp() {
             composable(Destination.EXPLORE.route) {
                 ExploreScreen(
                     onPlanner = { open(Destination.PLANNER) },
-                    onGuide = { open(Destination.GUIDE) },
+                    onGuide = { place ->
+                        // A selected Explore place is a provider-backed destination.
+                        if (place != null) {
+                            guideRequest = GuideRequest(
+                                destination = GuideDestination(
+                                    placeId = place.id,
+                                    name = place.displayTitle,
+                                    formattedAddress = place.formattedAddress,
+                                    point = place.point,
+                                    origin = GuidePlaceOrigin.PROVIDER,
+                                ),
+                                id = ++requestSeq,
+                            )
+                        }
+                        open(Destination.GUIDE)
+                    },
                     onProfile = { open(Destination.PROFILE) },
                     focusRequest = exploreRequest,
                     onFocusConsumed = { exploreRequest = null },
@@ -174,6 +218,39 @@ fun WanderLensApp() {
                 // P5.2–P5.6: grounded assistant, Smart Explore and the Trip surface.
                 PlannerScreen(
                     viewModel = planner,
+                    onOpenGuide = { place ->
+                        // The trip's own ordered stops travel with the request, so
+                        // Previous/Next move between the user's real itinerary. No stop is
+                        // ever marked visited by proximity.
+                        guideRequest = GuideRequest(
+                            destination = GuideDestination(
+                                placeId = place.placeId,
+                                name = place.displayTitle,
+                                formattedAddress = place.verified.formattedAddress,
+                                point = place.point,
+                                categories = place.verified.categories,
+                                openingHours = place.verified.openingHours,
+                                origin = GuidePlaceOrigin.PROVIDER,
+                                attribution = place.attribution,
+                            ),
+                            itineraryStops = planner.trip.value.draft.places.map { stop ->
+                                GuideDestination(
+                                    placeId = stop.placeId,
+                                    name = stop.displayTitle,
+                                    formattedAddress = stop.verified.formattedAddress,
+                                    point = stop.point,
+                                    categories = stop.verified.categories,
+                                    openingHours = stop.verified.openingHours,
+                                    origin = GuidePlaceOrigin.PROVIDER,
+                                    attribution = stop.attribution,
+                                )
+                            },
+                            visitMinutes = planner.trip.value.draft
+                                .visitMinutesFor(place.placeId),
+                            id = ++requestSeq,
+                        )
+                        open(Destination.GUIDE)
+                    },
                     onViewPlaceOnMap = { place ->
                         exploreRequest = ExploreRequest(
                             place = Place(
@@ -226,8 +303,25 @@ fun WanderLensApp() {
                                 point = candidate.point,
                             ),
                         )
+                        planner.setMode(PlannerMode.TRIP)
                         // Show the trip so the append is visible rather than silent.
                         openTab(Destination.PLANNER)
+                    },
+                    onOpenGuide = { candidate ->
+                        // A user-confirmed, provider-backed landmark is a valid destination.
+                        guideRequest = GuideRequest(
+                            destination = GuideDestination(
+                                placeId = candidate.placeId,
+                                name = candidate.name,
+                                formattedAddress = candidate.formattedAddress,
+                                point = candidate.point,
+                                categories = candidate.categories,
+                                openingHours = candidate.openingHours,
+                                origin = GuidePlaceOrigin.PROVIDER,
+                            ),
+                            id = ++requestSeq,
+                        )
+                        open(Destination.GUIDE)
                     },
                 )
             }
@@ -241,7 +335,52 @@ fun WanderLensApp() {
                 FeatureScreen("Travel profile", "P9 · Preferences", "Travel preferences will be stored locally in a later phase.")
             }
             composable(Destination.GUIDE.route) {
-                FeatureScreen("Your local guide", "P7 · Tour Guide", "Destination stories will appear here.")
+                // P7: the tour guide for one destination. Opened from Explore, Lens or the
+                // active trip; without a destination it stays an explanatory empty state.
+                val request = guideRequest
+                if (request == null) {
+                    FeatureScreen(
+                        "Your local guide",
+                        "P7 · Tour Guide",
+                        "Choose a place in Explore, Lens or your trip to start a guided tour.",
+                    )
+                } else {
+                    TourGuideScreen(
+                        destination = request.destination,
+                        itineraryStops = request.itineraryStops,
+                        visitMinutes = request.visitMinutes,
+                        onBack = {
+                            // Returning keeps the originating surface; its state was never
+                            // discarded, so Back is a plain pop.
+                            nav.popBackStack()
+                        },
+                        onViewOnMap = { place ->
+                            // Same contract Lens and the Planner use for a provider place.
+                            exploreRequest = ExploreRequest(
+                                place = Place(
+                                    id = place.placeId,
+                                    name = place.name,
+                                    formattedAddress = place.verified.formattedAddress,
+                                    point = place.point,
+                                    city = place.verified.city,
+                                    district = place.verified.district,
+                                    country = place.verified.country,
+                                ),
+                                id = ++requestSeq,
+                            )
+                            // Return directly to the Explore map so the place is focused immediately.
+                            nav.popBackStack(Destination.EXPLORE.route, inclusive = false)
+                        },
+                        onAddToTrip = { place ->
+                            // The draft action owns duplicate prevention and the waypoint
+                            // ceiling, so a guide-discovered place is added exactly like any other.
+                            planner.addToTrip(place)
+                            planner.setMode(PlannerMode.TRIP)
+                            openTab(Destination.PLANNER)
+                        },
+                        viewModel = guideViewModel,
+                    )
+                }
             }
         }
     }

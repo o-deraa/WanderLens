@@ -36,6 +36,8 @@ _DEADLINE_PATHS: frozenset[str] = frozenset(
         "/api/v1/ai/vision/follow-up",
         "/api/v1/ai/vision/landmark/match",
         "/api/v1/ai/vision/restaurants",
+        "/api/v1/ai/guide/generate",
+        "/api/v1/ai/guide/follow-up",
     }
 )
 

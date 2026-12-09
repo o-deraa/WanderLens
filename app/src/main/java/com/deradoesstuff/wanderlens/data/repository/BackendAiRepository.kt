@@ -13,6 +13,14 @@ import com.deradoesstuff.wanderlens.data.api.dto.DestinationInputDto
 import com.deradoesstuff.wanderlens.data.api.dto.GeoPointDto
 import com.deradoesstuff.wanderlens.data.api.dto.GroundedChatRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.GroundedChatResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuideDestinationDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuideFollowUpRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuideFollowUpResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuideGenerationRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuideItineraryContextDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuidePlaceDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuideResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.ItineraryStopContextDto
 import com.deradoesstuff.wanderlens.data.api.dto.LocationDto
 import com.deradoesstuff.wanderlens.data.api.dto.PlaceReferenceDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryLegDto
@@ -61,6 +69,13 @@ import com.deradoesstuff.wanderlens.domain.model.AnalysisConfidence
 import com.deradoesstuff.wanderlens.domain.model.DetectedObject
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.GroundedAnswer
+import com.deradoesstuff.wanderlens.domain.model.GuideAnswer
+import com.deradoesstuff.wanderlens.domain.model.GuideBody
+import com.deradoesstuff.wanderlens.domain.model.GuideDestination
+import com.deradoesstuff.wanderlens.domain.model.GuideDepth
+import com.deradoesstuff.wanderlens.domain.model.GuideInterest
+import com.deradoesstuff.wanderlens.domain.model.GuideNarrationSection
+import com.deradoesstuff.wanderlens.domain.model.GuidePlaceOrigin
 import com.deradoesstuff.wanderlens.domain.model.InferredAttributes
 import com.deradoesstuff.wanderlens.domain.model.Itinerary
 import com.deradoesstuff.wanderlens.domain.model.ItineraryDestination
@@ -76,6 +91,7 @@ import com.deradoesstuff.wanderlens.domain.model.SearchArea
 import com.deradoesstuff.wanderlens.domain.model.ScheduleConflict
 import com.deradoesstuff.wanderlens.domain.model.TravelIntent
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
+import com.deradoesstuff.wanderlens.domain.model.TourGuide
 import com.deradoesstuff.wanderlens.domain.model.VerifiedAttributes
 import com.deradoesstuff.wanderlens.domain.model.VerifiedPlace
 import com.deradoesstuff.wanderlens.domain.model.VisionAnalysis
@@ -388,6 +404,85 @@ class BackendAiRepository(
             AiResult.Success(mapRestaurants(payload))
         } else if (response.isSuccessful) {
             AiResult.Failure(AiError.MalformedResponse("Empty restaurant response."))
+        } else {
+            AiResult.Failure(mapHttpError(response.code(), response.errorBody()))
+        }
+    }
+
+    override suspend fun generateGuide(
+        destination: GuideDestination,
+        language: String,
+        depth: GuideDepth,
+        interests: List<GuideInterest>,
+        location: GeoPoint?,
+        locationLabel: String?,
+        stops: List<String>,
+    ): AiResult<TourGuide> = safeCall { api ->
+        val response = api.guideGenerate(
+            GuideGenerationRequestDto(
+                place = destination.toPlaceDto(),
+                // Only coordinates the user explicitly shared for this request.
+                location = location?.let { GeoPointDto(it.latitude, it.longitude) },
+                locationLabel = locationLabel,
+                language = language,
+                depth = depth.wireName,
+                interests = interests.map { it.wireName },
+                itinerary = stops.takeIf { it.isNotEmpty() }?.let { names ->
+                    GuideItineraryContextDto(
+                        stops = names.mapIndexed { index, name ->
+                            ItineraryStopContextDto(
+                                placeId = "",
+                                name = name,
+                                position = index + 1,
+                            )
+                        },
+                        totalStops = names.size,
+                    )
+                },
+            ),
+        )
+        val payload = response.body()
+        if (response.isSuccessful && payload != null) {
+            AiResult.Success(mapGuide(payload))
+        } else if (response.isSuccessful) {
+            AiResult.Failure(AiError.MalformedResponse("Empty guide response."))
+        } else {
+            AiResult.Failure(mapHttpError(response.code(), response.errorBody()))
+        }
+    }
+
+    override suspend fun guideFollowUp(
+        destination: GuideDestination,
+        question: String,
+        language: String,
+        depth: GuideDepth,
+        interests: List<GuideInterest>,
+        history: List<AiMessage>,
+    ): AiResult<GuideAnswer> = safeCall { api ->
+        val response = api.guideFollowUp(
+            GuideFollowUpRequestDto(
+                place = destination.toPlaceDto(),
+                question = question,
+                language = language,
+                depth = depth.wireName,
+                interests = interests.map { it.wireName },
+                // Only finished turns are context; errors are never replayed.
+                history = history
+                    .filter { it.text.isNotBlank() && !it.isError }
+                    .takeLast(MAX_HISTORY_MESSAGES)
+                    .map { message ->
+                        ChatTurnDto(
+                            role = if (message.role == AiRole.USER) "user" else "model",
+                            text = message.text,
+                        )
+                    },
+            ),
+        )
+        val payload = response.body()
+        if (response.isSuccessful && payload != null) {
+            AiResult.Success(mapGuideAnswer(payload))
+        } else if (response.isSuccessful) {
+            AiResult.Failure(AiError.MalformedResponse("Empty answer."))
         } else {
             AiResult.Failure(mapHttpError(response.code(), response.errorBody()))
         }
@@ -838,5 +933,62 @@ internal fun ItineraryLegDto.toDomain(): ItineraryLeg = ItineraryLeg(
     distanceMeters = distanceMeters,
     durationSeconds = durationSeconds,
     isRouted = status == "ok",
+)
+
+// -------------------------------------------------------------- Guide mapping
+/** The destination block is provider data; the guide block is model explanation. */
+internal fun mapGuide(dto: GuideResponseDto): TourGuide = TourGuide(
+    destination = dto.destination.toDomain(),
+    body = GuideBody(
+        introduction = dto.guide.introduction,
+        historyAndCulture = dto.guide.historyAndCulture,
+        characteristics = dto.guide.characteristics,
+        thingsToObserve = dto.guide.thingsToObserve,
+        practicalTips = dto.guide.practicalTips,
+        narration = dto.guide.narration
+            .filter { it.text.isNotBlank() }
+            .map { GuideNarrationSection(title = it.title, text = it.text) },
+        uncertainty = AnalysisConfidence.from(dto.guide.uncertainty),
+    ),
+    assumptions = dto.assumptions,
+    warnings = dto.warnings,
+    limitations = dto.limitations,
+    provider = AiProvider.fromWire(dto.provider),
+    model = dto.model,
+    fallbackUsed = dto.fallbackUsed,
+    requestId = dto.requestId,
+)
+
+internal fun GuideDestinationDto.toDomain(): GuideDestination = GuideDestination(
+    placeId = placeId,
+    name = name,
+    formattedAddress = formattedAddress,
+    point = GeoPoint(
+        latitude = point.latitude.coerceIn(-90.0, 90.0),
+        longitude = point.longitude.coerceIn(-180.0, 180.0),
+    ),
+    categories = categories,
+    // Only ever what the provider returned; no synthesis on the client either.
+    openingHours = openingHours,
+    origin = GuidePlaceOrigin.fromWire(origin),
+    attribution = attribution.takeIf { it.isNotBlank() },
+)
+
+internal fun GuideDestination.toPlaceDto(): GuidePlaceDto = GuidePlaceDto(
+    placeId = placeId,
+    name = name,
+    point = GeoPointDto(point.latitude, point.longitude),
+    // A claimed destination is sent as claimed, so the backend does not re-stamp it.
+    origin = if (isProviderVerified) "provider" else "claimed",
+    formattedAddress = formattedAddress,
+    openingHours = openingHours,
+    categories = categories,
+)
+
+internal fun mapGuideAnswer(dto: GuideFollowUpResponseDto): GuideAnswer = GuideAnswer(
+    answer = dto.answer.answer,
+    basedOn = dto.answer.basedOn,
+    uncertainty = AnalysisConfidence.from(dto.answer.uncertainty),
+    limitations = dto.answer.limitations,
 )
 

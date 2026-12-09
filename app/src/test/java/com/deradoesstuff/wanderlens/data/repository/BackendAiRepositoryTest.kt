@@ -7,6 +7,11 @@ import com.deradoesstuff.wanderlens.data.api.dto.ChatResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.GeoPointDto
 import com.deradoesstuff.wanderlens.data.api.dto.GroundedChatRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.GroundedChatResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuideDestinationDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuideFollowUpRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuideFollowUpResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuideGenerationRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuideResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.HealthDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryResponseDto
@@ -161,6 +166,36 @@ class BackendAiRepositoryTest {
 
         var visionResponse: Response<VisionAnalysisResponseDto> =
             Response.success(VisionAnalysisResponseDto())
+
+        // P7 tour guide. Defaults keep the existing tests untouched.
+        var guideResponse: Response<GuideResponseDto> = Response.success(
+            GuideResponseDto(
+                destination = GuideDestinationDto(
+                    name = "Borobudur",
+                    point = GeoPointDto(-7.6079, 110.2038),
+                ),
+            ),
+        )
+        var guideFollowUpResponse: Response<GuideFollowUpResponseDto> =
+            Response.success(GuideFollowUpResponseDto())
+        var lastGuideRequest: GuideGenerationRequestDto? = null
+        var lastGuideFollowUpRequest: GuideFollowUpRequestDto? = null
+
+        override suspend fun guideGenerate(
+            body: GuideGenerationRequestDto,
+        ): Response<GuideResponseDto> {
+            throwOn?.let { throw it }
+            lastGuideRequest = body
+            return guideResponse
+        }
+
+        override suspend fun guideFollowUp(
+            body: GuideFollowUpRequestDto,
+        ): Response<GuideFollowUpResponseDto> {
+            throwOn?.let { throw it }
+            lastGuideFollowUpRequest = body
+            return guideFollowUpResponse
+        }
     }
 
     private fun repository(api: FakeApi) = BackendAiRepository(

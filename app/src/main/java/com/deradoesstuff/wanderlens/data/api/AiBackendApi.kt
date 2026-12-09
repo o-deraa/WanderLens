@@ -5,6 +5,10 @@ import com.deradoesstuff.wanderlens.data.api.dto.ChatRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.ChatResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.GroundedChatRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.GroundedChatResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuideFollowUpRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuideFollowUpResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuideGenerationRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.GuideResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.HealthDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryResponseDto
@@ -97,6 +101,18 @@ interface AiBackendApi {
     suspend fun nearbyRestaurants(
         @Body body: NearbyRestaurantRequestDto,
     ): Response<NearbyRestaurantResponseDto>
+
+    /** P7.0: generate a narrated guide for one destination. */
+    @POST("api/v1/ai/guide/generate")
+    suspend fun guideGenerate(
+        @Body body: GuideGenerationRequestDto,
+    ): Response<GuideResponseDto>
+
+    /** P7.4: one question about the destination the guide describes. */
+    @POST("api/v1/ai/guide/follow-up")
+    suspend fun guideFollowUp(
+        @Body body: GuideFollowUpRequestDto,
+    ): Response<GuideFollowUpResponseDto>
 
     companion object {
         /** Path prefix appended to the resolved base URL. */

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -56,6 +57,7 @@ import com.deradoesstuff.wanderlens.domain.model.AiGrounding
 import com.deradoesstuff.wanderlens.domain.model.Itinerary
 import com.deradoesstuff.wanderlens.domain.model.ItineraryDraft
 import com.deradoesstuff.wanderlens.domain.model.ItineraryStatus
+import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.model.userFacingMessage
 
@@ -109,6 +111,8 @@ fun TripContent(
     onNewTrip: () -> Unit,
     onClearStops: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Open the tour guide for one of the trip's destinations. */
+    onOpenGuide: (PlaceRecommendation) -> Unit = {},
 ) {
     var pending by remember { mutableStateOf<PendingTripAction?>(null) }
 
@@ -263,6 +267,7 @@ fun TripContent(
                         onVisitChange = { onSetVisitMinutes(place.placeId, it) },
                         onRemove = { onRemoveStop(place.placeId) },
                         onMove = { onMoveStop(place.placeId, it) },
+                        onGuide = { onOpenGuide(place) },
                     )
                 }
             }
@@ -512,6 +517,7 @@ private fun DraftStopRow(
     onVisitChange: (Int) -> Unit,
     onRemove: () -> Unit,
     onMove: (Int) -> Unit,
+    onGuide: () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -546,6 +552,9 @@ private fun DraftStopRow(
                 }
                 IconButton(onClick = onRemove) {
                     Icon(Icons.Default.Delete, contentDescription = "Remove $name")
+                }
+                IconButton(onClick = onGuide) {
+                    Icon(Icons.Default.Star, contentDescription = "Tour guide for $name")
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {

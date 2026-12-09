@@ -223,5 +223,35 @@ P5 active-trip and time-budget report: [P5.7-P5.8_ACTIVE_TRIP_REPORT.md](P5.7-P5
 - [ ] **P7+** — Tour Guide, personal collection, quests. P7 in progress; P8+ not implemented.
 
 P6 Travel Lens report: [P6.0-P6.3_TRAVEL_LENS_REPORT.md](P6.0-P6.3_TRAVEL_LENS_REPORT.md).
+P6 final verification report: [P6_FINAL_VERIFICATION_REPORT.md](P6_FINAL_VERIFICATION_REPORT.md).
+
+## Phase P7 — Personal Tour Guide (P7.0–P7.8 USER ACCEPTED)
+- [x] **P7.0–P7.2 Contextual guide backend** — `POST /api/v1/ai/guide/generate` and
+      `POST /api/v1/ai/guide/follow-up`. Destination resolved through the map provider;
+      an unresolved id is `claimed`, never stamped verified. History/culture are labelled AI
+      explanation, never provider fact. Depth (short/standard/detailed), language and the
+      five interests select server-controlled rule blocks. Model output is coerced and
+      truncated, never rejected wholesale.
+- [x] **P7.3 Audio guide** — Android native TextToSpeech only, on-device voice selection,
+      asynchronous init, play/stop/restart/prev/next, pause + resume from section position,
+      speed control, utterance progress, sentence-boundary chunking, audio focus, teardown
+      release. A missing voice leaves the written guide usable. Replay never regenerates text.
+      `TTS_SERVICE` query declared in the manifest.
+- [x] **P7.4 Interactive Q&A** — destination-scoped, bounded to 10 messages, explicit Send,
+      loading/cancel/retry, typed errors, cleared on a new destination. Reuses the router,
+      deadline, circuit breaker and quotas.
+- [x] **P7.5–P7.6 Itinerary & nearby** — the trip's ordered stops travel with the guide;
+      explicit Previous/Next, "Stop N of M", visit length when present. No auto-visit by
+      proximity. Discover Nearby is an explicit action over the Smart Explore pipeline.
+      Location sharing is off by default.
+- [x] **P7.7 Android integration** — reusable `TourGuideScreen` + `TourGuideViewModel`, no new
+      bottom-navigation tab. Start actions from Explore, Lens (confirmed landmark) and Trip.
+      Originating surface state preserved on Back.
+- [x] **P7.8 device acceptance** — the project owner confirmed overall P7 manual acceptance
+      passed on a physical device. Documented limitations stand: Gemini serving the guide path
+      is unverified live (free daily quota exhausted; Groq fallback used).
+
+P7 report: [P7_PERSONAL_TOUR_GUIDE_REPORT.md](P7_PERSONAL_TOUR_GUIDE_REPORT.md).
+
 
 
