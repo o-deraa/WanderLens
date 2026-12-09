@@ -248,6 +248,38 @@
   plain `popBackStack`; the originating surface keeps its state. Do not route through
   `selectPlace` (the deferred P3 current-location crash path).
 
+## Adventure Mode (P8)
+- `POST /api/v1/ai/quests/generate` and `POST /api/v1/ai/quests/validate-photo` are the quest
+  endpoints. Both reuse the existing structured/multimodal paths, `ProviderRouter`, the
+  deadline, circuit breaker and persistent quotas. No new provider, no new dependency.
+- **The model may name a destination; only Geoapify may place it.** A `target_point` from the
+  model is discarded in `_coerce_objectives`. At most 5 provider searches per generation.
+  An objective whose place cannot be resolved is downgraded to `self_reported` and disclosed —
+  never left looking like a verified GPS check-in.
+- XP is assigned by the app from `QuestDifficulty` (50/100/150), never by the model. That is
+  why `xpReward` is absent from the wire contract.
+- Gemini response schemas reject `exclusiveMinimum`. Use `ge=1`, never `gt=0`, in any Pydantic
+  model that reaches a provider response schema. `gt=0` silently broke every generation.
+- State machine lives in `InMemoryQuestRepository` under a `Mutex`: max 5 active quests, valid
+  transitions only, XP awarded once inside the completion lock. A concurrent second completion
+  must find the objective already done. Keep reward logic atomic; do not move it out of the lock.
+- GPS rules: 100 m radius, ±50 m accuracy, 60 s fix age, Haversine computed locally. A
+  selected map pin is never evidence. No background tracking, no continuous uploads, and no
+  quest generation triggered by a location update.
+- Photo evidence: one sanitised image (same `ImageProcessing` pipeline as Lens), one objective,
+  explicit submission. Only `MATCH` completes; `NO_MATCH` and `UNCERTAIN` keep the quest active
+  and keep the image for a retry. Delete the image only after a verdict is stored.
+- Location sharing for generation is an off-by-default `Switch`. The ViewModel reads a fix only
+  inside a request that uses it.
+- The itinerary is optional context: pass the active trip's stop names (max 10), never its
+  coordinates, and never let quest generation reorder or replace the trip.
+- Quest destinations reach Explore, the trip and the Guide only when the provider resolved them.
+  Use `planner.addToTrip` so duplicate prevention and the 10-waypoint ceiling still apply, and
+  `ExploreRequest` rather than `selectPlace`. Opening a guide never counts as a visit.
+- Rewards are local and personal: no account, leaderboard, multiplayer or cloud database, and
+  the UI must not present them as verified or competitive.
+- Quest state is in memory and is lost on process death until P9. Do not describe it as saved.
+
 ## Mandatory Development Workflow
 
 ### Agent Responsibilities

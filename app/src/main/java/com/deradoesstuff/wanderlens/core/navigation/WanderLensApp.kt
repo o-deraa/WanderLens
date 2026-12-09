@@ -32,6 +32,7 @@ import androidx.navigation.compose.rememberNavController
 import com.deradoesstuff.wanderlens.core.designsystem.FeatureScreen
 import com.deradoesstuff.wanderlens.data.location.FusedLocationProviderImpl
 import com.deradoesstuff.wanderlens.data.repository.BackendAiRepository
+import com.deradoesstuff.wanderlens.data.repository.InMemoryQuestRepository
 import com.deradoesstuff.wanderlens.domain.model.Place
 import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
 import com.deradoesstuff.wanderlens.domain.model.GuideDestination
@@ -44,6 +45,9 @@ import com.deradoesstuff.wanderlens.feature.guide.TourGuideViewModel
 import com.deradoesstuff.wanderlens.feature.lens.LensScreen
 import com.deradoesstuff.wanderlens.feature.planner.PlannerMode
 import com.deradoesstuff.wanderlens.feature.planner.PlannerScreen
+import com.deradoesstuff.wanderlens.feature.quest.LocatedFix
+import com.deradoesstuff.wanderlens.feature.quest.QuestScreen
+import com.deradoesstuff.wanderlens.feature.quest.QuestViewModel
 import com.deradoesstuff.wanderlens.feature.planner.PlannerViewModel
 import com.deradoesstuff.wanderlens.feature.planner.addToTrip
 import com.deradoesstuff.wanderlens.feature.planner.setMode
@@ -108,6 +112,27 @@ fun WanderLensApp() {
                 }
             },
             narrator = remember { GuideSpeaker(appContext) },
+        ),
+    )
+    // One repository instance owns quests and progression; hoisting it (and the ViewModel)
+    // here is what preserves accepted quests across tab switches and map views.
+    val questRepository = remember { InMemoryQuestRepository() }
+    val questViewModel: QuestViewModel = viewModel(
+        factory = QuestViewModel.factory(
+            repository = questRepository,
+            aiRepository = BackendAiRepository(
+                configuredBaseUrl = BuildConfig.AI_BACKEND_BASE_URL,
+            ),
+            locationFix = {
+                val provider = FusedLocationProviderImpl(appContext)
+                withTimeoutOrNull(5.seconds) {
+                    provider.locationUpdates()
+                        .first { it is LocationUpdate.Fix }
+                        .let { (it as LocationUpdate.Fix).location }
+                        .let { LocatedFix(it.point, it.accuracyMeters, it.timestampMillis) }
+                }
+            },
+            itineraryStops = { planner.trip.value.draft.places.map { it.displayTitle } },
         ),
     )
 
@@ -326,7 +351,40 @@ fun WanderLensApp() {
                 )
             }
             composable(Destination.QUEST.route) {
-                FeatureScreen("Adventure mode", "P8 · Side Quest", "Location-based missions will appear here.")
+                // P8.6–P8.7: Adventure Mode. Destinations are only ever provider-backed, so a
+                // quest with no provider place simply has no Map/Trip/Guide action.
+                QuestScreen(
+                    viewModel = questViewModel,
+                    onViewOnMap = { place ->
+                        exploreRequest = ExploreRequest(place = place, id = ++requestSeq)
+                        openTab(Destination.EXPLORE)
+                    },
+                    onAddToTrip = { place ->
+                        planner.addToTrip(
+                            PlaceRecommendation(
+                                placeId = place.placeId,
+                                name = place.name,
+                                point = place.point,
+                            ),
+                        )
+                        planner.setMode(PlannerMode.TRIP)
+                        openTab(Destination.PLANNER)
+                    },
+                    onOpenGuide = { place ->
+                        guideRequest = GuideRequest(
+                            destination = GuideDestination(
+                                placeId = place.id,
+                                name = place.displayTitle,
+                                formattedAddress = place.formattedAddress,
+                                point = place.point,
+                                origin = GuidePlaceOrigin.PROVIDER,
+                            ),
+                            id = ++requestSeq,
+                        )
+                        // A guide is not proof of a visit; quest progress is untouched.
+                        open(Destination.GUIDE)
+                    },
+                )
             }
             composable(Destination.TRIPS.route) {
                 FeatureScreen("Your journeys", "P9 · Travel Collection", "Saved trips and discoveries will appear here.")

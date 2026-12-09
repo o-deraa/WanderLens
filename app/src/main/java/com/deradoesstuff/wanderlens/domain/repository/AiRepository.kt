@@ -1,5 +1,6 @@
 package com.deradoesstuff.wanderlens.domain.repository
 
+import com.deradoesstuff.wanderlens.domain.model.AiError
 import com.deradoesstuff.wanderlens.domain.model.AiMessage
 import com.deradoesstuff.wanderlens.domain.model.AiResult
 import com.deradoesstuff.wanderlens.domain.model.AiStatus
@@ -14,6 +15,8 @@ import com.deradoesstuff.wanderlens.domain.model.GuideDestination
 import com.deradoesstuff.wanderlens.domain.model.GuideDepth
 import com.deradoesstuff.wanderlens.domain.model.GuideInterest
 import com.deradoesstuff.wanderlens.domain.model.LandmarkMatch
+import com.deradoesstuff.wanderlens.domain.model.PhotoValidation
+import com.deradoesstuff.wanderlens.domain.model.QuestGeneration
 import com.deradoesstuff.wanderlens.domain.model.RestaurantSuggestions
 import com.deradoesstuff.wanderlens.domain.model.TourGuide
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
@@ -169,4 +172,35 @@ interface AiRepository {
         interests: List<GuideInterest> = emptyList(),
         history: List<AiMessage> = emptyList(),
     ): AiResult<GuideAnswer>
+
+    /**
+     * P8.1: generate safe travel quests for Adventure Mode.
+     *
+     * [location] is only sent with explicit consent. [stops] is the active trip used as
+     * optional context, never a source of coordinates.
+     */
+    suspend fun generateQuests(
+        interests: List<String> = emptyList(),
+        difficulty: String? = null,
+        durationMinutes: Int? = null,
+        location: GeoPoint? = null,
+        locationLabel: String? = null,
+        stops: List<String> = emptyList(),
+        language: String = "English",
+    ): AiResult<QuestGeneration> = AiResult.Failure(
+        AiError.Unavailable("Quest generation is not supported by this repository."),
+    )
+
+    /**
+     * P8.3: validate one photo against one quest objective.
+     *
+     * Only [PhotoValidationResult.MATCH] satisfies the objective; the backend re-encodes the
+     * image before upload, so metadata never leaves the device.
+     */
+    suspend fun validateQuestPhoto(
+        image: File,
+        objectiveDescription: String,
+    ): AiResult<PhotoValidation> = AiResult.Failure(
+        AiError.Unavailable("Quest photo validation is not supported by this repository."),
+    )
 }

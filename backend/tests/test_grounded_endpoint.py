@@ -224,4 +224,7 @@ def test_openapi_exposes_all_endpoints() -> None:
         # P7 tour guide.
         "/api/v1/ai/guide/generate",
         "/api/v1/ai/guide/follow-up",
+        # P8 adventure mode.
+        "/api/v1/ai/quests/generate",
+        "/api/v1/ai/quests/validate-photo",
     }

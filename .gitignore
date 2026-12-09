@@ -9,3 +9,5 @@
 *.jks
 *.keystore
 /captures/
+# IDE scratch / tool artifacts, never source
+/.artifacts/

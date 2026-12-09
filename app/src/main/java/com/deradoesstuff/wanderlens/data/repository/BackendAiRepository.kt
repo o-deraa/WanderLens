@@ -21,6 +21,10 @@ import com.deradoesstuff.wanderlens.data.api.dto.GuideItineraryContextDto
 import com.deradoesstuff.wanderlens.data.api.dto.GuidePlaceDto
 import com.deradoesstuff.wanderlens.data.api.dto.GuideResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryStopContextDto
+import com.deradoesstuff.wanderlens.data.api.dto.PhotoValidationResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.QuestDto
+import com.deradoesstuff.wanderlens.data.api.dto.QuestGenerationRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.QuestGenerationResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.LocationDto
 import com.deradoesstuff.wanderlens.data.api.dto.PlaceReferenceDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryLegDto
@@ -83,9 +87,19 @@ import com.deradoesstuff.wanderlens.domain.model.ItineraryLeg
 import com.deradoesstuff.wanderlens.domain.model.ItineraryStatus
 import com.deradoesstuff.wanderlens.domain.model.ItineraryStop
 import com.deradoesstuff.wanderlens.domain.model.ItineraryTotals
+import com.deradoesstuff.wanderlens.domain.model.Place
 import com.deradoesstuff.wanderlens.domain.model.PlaceCategory
 import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
+import com.deradoesstuff.wanderlens.domain.model.PhotoValidation
+import com.deradoesstuff.wanderlens.domain.model.PhotoValidationResult
 import com.deradoesstuff.wanderlens.domain.model.ProviderState
+import com.deradoesstuff.wanderlens.domain.model.Quest
+import com.deradoesstuff.wanderlens.domain.model.QuestCategory
+import com.deradoesstuff.wanderlens.domain.model.QuestDifficulty
+import com.deradoesstuff.wanderlens.domain.model.QuestEvidence
+import com.deradoesstuff.wanderlens.domain.model.QuestGeneration
+import com.deradoesstuff.wanderlens.domain.model.QuestObjective
+import com.deradoesstuff.wanderlens.domain.model.QuestValidationType
 import com.deradoesstuff.wanderlens.domain.model.RecommendationResult
 import com.deradoesstuff.wanderlens.domain.model.SearchArea
 import com.deradoesstuff.wanderlens.domain.model.ScheduleConflict
@@ -483,6 +497,66 @@ class BackendAiRepository(
             AiResult.Success(mapGuideAnswer(payload))
         } else if (response.isSuccessful) {
             AiResult.Failure(AiError.MalformedResponse("Empty answer."))
+        } else {
+            AiResult.Failure(mapHttpError(response.code(), response.errorBody()))
+        }
+    }
+
+    override suspend fun generateQuests(
+        interests: List<String>,
+        difficulty: String?,
+        durationMinutes: Int?,
+        location: GeoPoint?,
+        locationLabel: String?,
+        stops: List<String>,
+        language: String,
+    ): AiResult<QuestGeneration> = safeCall { api ->
+        val response = api.questGenerate(
+            QuestGenerationRequestDto(
+                // Coordinates only when the user explicitly shared them for this action.
+                location = location?.let { GeoPointDto(it.latitude, it.longitude) },
+                locationLabel = locationLabel,
+                interests = interests.take(5),
+                difficulty = difficulty,
+                availableDurationMinutes = durationMinutes,
+                activeItineraryStops = stops.take(10),
+                language = language,
+            ),
+        )
+        val payload = response.body()
+        if (response.isSuccessful && payload != null) {
+            AiResult.Success(mapQuestGeneration(payload))
+        } else if (response.isSuccessful) {
+            AiResult.Failure(AiError.MalformedResponse("Empty quest response."))
+        } else {
+            AiResult.Failure(mapHttpError(response.code(), response.errorBody()))
+        }
+    }
+
+    override suspend fun validateQuestPhoto(
+        image: File,
+        objectiveDescription: String,
+    ): AiResult<PhotoValidation> = safeCall { api ->
+        if (!image.exists() || image.length() == 0L) {
+            return@safeCall AiResult.Failure(
+                AiError.InvalidRequest("The image could not be read, so nothing was uploaded."),
+            )
+        }
+        val part = MultipartBody.Part.createFormData(
+            "image",
+            image.name,
+            image.asRequestBody("image/jpeg".toMediaType()),
+        )
+        // Only the caller's own objective text; the backend owns the validation instruction.
+        val objectivePart = objectiveDescription.trim()
+            .toRequestBody("text/plain".toMediaType())
+
+        val response = api.questValidatePhoto(part, objectivePart)
+        val payload = response.body()
+        if (response.isSuccessful && payload != null) {
+            AiResult.Success(mapPhotoValidation(payload))
+        } else if (response.isSuccessful) {
+            AiResult.Failure(AiError.MalformedResponse("Empty validation response."))
         } else {
             AiResult.Failure(mapHttpError(response.code(), response.errorBody()))
         }
@@ -991,4 +1065,52 @@ internal fun mapGuideAnswer(dto: GuideFollowUpResponseDto): GuideAnswer = GuideA
     uncertainty = AnalysisConfidence.from(dto.answer.uncertainty),
     limitations = dto.answer.limitations,
 )
+
+// --------------------------------------------------------------- Quest mapping
+/** Generated quests plus their disclosures. Coordinates only from a provider block. */
+internal fun mapQuestGeneration(dto: QuestGenerationResponseDto): QuestGeneration =
+    QuestGeneration(
+        quests = dto.quests.map(::mapQuest),
+        assumptions = dto.assumptions,
+        warnings = dto.warnings,
+        limitations = dto.limitations,
+    )
+
+internal fun mapQuest(dto: QuestDto): Quest = Quest(
+    id = dto.id,
+    title = dto.title,
+    description = dto.description,
+    category = QuestCategory.fromString(dto.category),
+    difficulty = QuestDifficulty.fromString(dto.difficulty),
+    objectives = dto.objectives.map { objective ->
+        QuestObjective(
+            id = objective.id,
+            description = objective.description,
+            validationType = QuestValidationType.fromString(objective.validationType),
+            targetPlaceName = objective.targetPlaceName,
+            targetPoint = objective.targetPoint?.let {
+                GeoPoint(it.latitude, it.longitude)
+            },
+        )
+    },
+    estimatedMinutes = dto.estimatedMinutes,
+    providerDestination = dto.providerDestination?.let { place ->
+        Place(
+            id = place.placeId,
+            name = place.name,
+            formattedAddress = place.formattedAddress,
+            point = GeoPoint(place.point.latitude, place.point.longitude),
+            category = PlaceCategory.fromGeoapifyString(place.categories.firstOrNull()),
+        )
+    },
+)
+
+/** Photo verdict. An unrecognised result is UNCERTAIN, never MATCH. */
+internal fun mapPhotoValidation(dto: PhotoValidationResponseDto): PhotoValidation =
+    PhotoValidation(
+        verdict = PhotoValidationResult.fromString(dto.result),
+        observations = dto.observations,
+        explanation = dto.explanation,
+        limitations = dto.limitations,
+    )
 

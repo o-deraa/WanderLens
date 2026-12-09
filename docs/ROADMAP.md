@@ -220,7 +220,8 @@ P5 active-trip and time-budget report: [P5.7-P5.8_ACTIVE_TRIP_REPORT.md](P5.7-P5
       acceptance passed. Mode selection appearing after image capture is accepted behaviour.
       Documented limitations stand: landmark matching remains uncertain, and Gemini serving
       the vision path is unverified live (free daily quota exhausted).
-- [ ] **P7+** — Tour Guide, personal collection, quests. P7 in progress; P8+ not implemented.
+- [x] **P7** — Tour Guide implemented and user-accepted.
+- [ ] **P9+** — Travel Collection, persistence, visual-to-place search. Not implemented.
 
 P6 Travel Lens report: [P6.0-P6.3_TRAVEL_LENS_REPORT.md](P6.0-P6.3_TRAVEL_LENS_REPORT.md).
 P6 final verification report: [P6_FINAL_VERIFICATION_REPORT.md](P6_FINAL_VERIFICATION_REPORT.md).
@@ -252,6 +253,48 @@ P6 final verification report: [P6_FINAL_VERIFICATION_REPORT.md](P6_FINAL_VERIFIC
       is unverified live (free daily quota exhausted; Groq fallback used).
 
 P7 report: [P7_PERSONAL_TOUR_GUIDE_REPORT.md](P7_PERSONAL_TOUR_GUIDE_REPORT.md).
+
+## Phase P8 — Adventure Mode (P8.0–P8.8 IMPLEMENTED — AWAITING USER ACCEPTANCE)
+- [x] **P8.0 Quest domain & state machine** — `Quest`, `QuestObjective`, `QuestCategory`,
+      `QuestDifficulty`, `QuestValidationType`, `QuestStatus`, `QuestEvidence`,
+      `AdventureProfile`, `Achievement`. Transitions `AVAILABLE → ACTIVE → COMPLETED /
+      ABANDONED` enforced under a mutex; max 5 active; duplicate acceptance, duplicate
+      objective completion and duplicate XP all refused. In-memory repository behind an
+      interface, ready for Room in P9.
+- [x] **P8.1 AI quest generation** — `POST /api/v1/ai/quests/generate`, at most five quests
+      with objectives, evidence type and estimated duration. **The model may name a place;
+      only Geoapify may say where it is**: model coordinates are discarded, at most 5 provider
+      searches per request, and an unresolved GPS objective is downgraded to `self_reported`
+      and disclosed. XP is assigned by the app from difficulty, never by the model. No
+      generation on GPS updates.
+- [x] **P8.2 GPS check-in** — explicit action, local Haversine, 100 m radius, ±50 m accuracy,
+      60 s fix age. Refusals carry distance and accuracy. Selected map pins are never
+      evidence; no background tracking or location upload.
+- [x] **P8.3 AI photo evidence** — `POST /api/v1/ai/quests/validate-photo` through the Travel
+      Lens sanitiser and capability-based vision routing. `MATCH`/`NO_MATCH`/`UNCERTAIN`;
+      only MATCH completes, UNCERTAIN permits retry. Explicit submission, no permanent storage,
+      no identity, location or food-safety inference.
+- [x] **P8.4–P8.5 XP, levels, achievements** — 50/100/150 XP, `1 + XP / 250`, six derived
+      achievements, award-once inside the completion lock. Abandoned quests earn nothing.
+      Self-reported objectives are labelled as such. Local personal rewards only.
+- [x] **P8.6 Adventure dashboard** — profile, level and XP progress, counters, four tabs,
+      category/difficulty filters, interest and location opt-in, quest detail with requirements
+      shown before acceptance, objective-level actions, completion feedback. Explicit loading,
+      empty, error and dismissal states; no fabricated quests or dead buttons.
+- [x] **P8.7 Integration** — Map / Add to trip / Guide for provider-backed destinations only.
+      Reuses `ExploreRequest`, the authoritative trip draft (duplicate prevention and the
+      10-waypoint ceiling still apply) and `GuideRequest`. Opening a guide is never a visit.
+- [x] **P8.8 verification (automated)** — backend `pytest` 398 passed; Android
+      `testDebugUnitTest` 384 passed; `assembleDebug` and `lintDebug` (0 errors) pass.
+      Live: quest generation returned provider-grounded destinations for a real search area,
+      and a non-sensitive sample image was correctly `no_match` through the vision model.
+      Live verification found and fixed two real defects: Gemini's schema rejected
+      `exclusiveMinimum` (breaking every generation), and model-authored coordinates were
+      accepted without provider resolution.
+- [ ] **P8.8 device acceptance** — pending the project owner. Quest progress is in memory and
+      is lost on process death until P9 persistence.
+
+P8 report: [P8_ADVENTURE_MODE_REPORT.md](P8_ADVENTURE_MODE_REPORT.md).
 
 
 

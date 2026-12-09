@@ -24,6 +24,9 @@ import com.deradoesstuff.wanderlens.data.api.dto.LandmarkMatchResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.NearbyRestaurantItemDto
 import com.deradoesstuff.wanderlens.data.api.dto.NearbyRestaurantRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.NearbyRestaurantResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.PhotoValidationResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.QuestGenerationRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.QuestGenerationResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.VisionFollowUpResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.VisionDetectedDto
 import com.deradoesstuff.wanderlens.data.api.dto.VisionResultDto
@@ -180,6 +183,12 @@ class BackendAiRepositoryTest {
             Response.success(GuideFollowUpResponseDto())
         var lastGuideRequest: GuideGenerationRequestDto? = null
         var lastGuideFollowUpRequest: GuideFollowUpRequestDto? = null
+        var lastQuestRequest: QuestGenerationRequestDto? = null
+        var lastQuestObjective: RequestBody? = null
+        var questResponse: Response<QuestGenerationResponseDto> =
+            Response.success(QuestGenerationResponseDto())
+        var questPhotoResponse: Response<PhotoValidationResponseDto> =
+            Response.success(PhotoValidationResponseDto())
 
         override suspend fun guideGenerate(
             body: GuideGenerationRequestDto,
@@ -195,6 +204,23 @@ class BackendAiRepositoryTest {
             throwOn?.let { throw it }
             lastGuideFollowUpRequest = body
             return guideFollowUpResponse
+        }
+
+        override suspend fun questGenerate(
+            body: QuestGenerationRequestDto,
+        ): Response<QuestGenerationResponseDto> {
+            throwOn?.let { throw it }
+            lastQuestRequest = body
+            return questResponse
+        }
+
+        override suspend fun questValidatePhoto(
+            image: MultipartBody.Part,
+            objective: RequestBody,
+        ): Response<PhotoValidationResponseDto> {
+            throwOn?.let { throw it }
+            lastQuestObjective = objective
+            return questPhotoResponse
         }
     }
 

@@ -39,6 +39,11 @@ from app.schemas.recommendations import (
     IntentBasedRecommendationRequest,
     IntentBasedRecommendationResponse,
 )
+from app.schemas.quest import (
+    PhotoValidationResponse,
+    QuestGenerationRequest,
+    QuestGenerationResponse,
+)
 from app.schemas.structured import (
     STRUCTURED_SCHEMAS,
     StructuredGenerationApiRequest,
@@ -67,6 +72,7 @@ from app.services.ai.contract import (
 from app.services.ai.itinerary import ItineraryService
 from app.services.ai.guide import GuideService
 from app.services.ai.orchestrator import GroundedOrchestrator
+from app.services.ai.quest import QuestService
 from app.services.ai.recommend import RecommendationService
 from app.services.ai.router import ProviderRouter
 from app.services.vision.service import VisionService
@@ -159,6 +165,7 @@ async def ai_status(
             # P6.3: vision is available whenever at least one provider is configured.
             "multimodal": enabled,
             "tour_guide": enabled,
+            "adventure_mode": enabled,
             "provider_fallback": enabled and settings.ai_fallback_enabled,
         },
         limits=limits,
@@ -632,6 +639,75 @@ async def ai_guide_follow_up(
     guide = GuideService(ai_service=service, geoapify=geoapify)
     async with _scope(provider_router):
         response = await guide.follow_up(payload)
+
+    provider, model, fallback_used = _route_metadata(provider_router)
+    return response.model_copy(
+        update={
+            "request_id": request_id_of(request),
+            "provider": provider or "gemini",
+            "model": model or response.model,
+            "fallback_used": fallback_used,
+        }
+    )
+
+@router.post(
+    "/quests/generate",
+    response_model=QuestGenerationResponse,
+    summary="Adventure Mode: generate safe travel quests",
+)
+async def ai_quests_generate(
+    payload: QuestGenerationRequest,
+    request: Request,
+    service: AiServiceDep,
+    configured: AiConfiguredDep,
+    geoapify: GeoapifyDep,
+    provider_router: ProviderRouterDep,
+) -> QuestGenerationResponse:
+    """Generate up to five quests. XP is assigned by the app, never by the model."""
+    if not configured:
+        raise ApiError(503, ErrorCode.AI_UNAVAILABLE, _UNAVAILABLE_REASON)
+
+    # The provider client is what turns a model-named place into a real record.
+    quests = QuestService(ai_service=service, geoapify=geoapify)
+    async with _scope(provider_router):
+        response = await quests.generate_quests(payload)
+
+    provider, model, fallback_used = _route_metadata(provider_router)
+    return response.model_copy(
+        update={
+            "request_id": request_id_of(request),
+            "provider": provider or "gemini",
+            "model": model or response.model,
+            "fallback_used": fallback_used,
+        }
+    )
+
+@router.post(
+    "/quests/validate-photo",
+    response_model=PhotoValidationResponse,
+    summary="Adventure Mode: validate photo evidence for one objective",
+)
+async def ai_quests_validate_photo(
+    request: Request,
+    service: AiServiceDep,
+    configured: AiConfiguredDep,
+    provider_router: ProviderRouterDep,
+    image: Annotated[UploadFile, File(description="JPEG, PNG or WebP; max 2 MiB")],
+    objective: Annotated[str, Form(min_length=1, max_length=500)],
+) -> PhotoValidationResponse:
+    """Validate one photo against one objective. Only MATCH satisfies the objective."""
+    if not configured:
+        raise ApiError(503, ErrorCode.AI_UNAVAILABLE, _UNAVAILABLE_REASON)
+
+    # Read with a hard ceiling: never buffer an unbounded upload into memory.
+    data = await image.read(MAX_IMAGE_BYTES + 1)
+    quests = QuestService(ai_service=service)
+    async with _scope(provider_router):
+        response = await quests.validate_photo(
+            objective_description=objective,
+            data=data,
+            content_type=image.content_type,
+        )
 
     provider, model, fallback_used = _route_metadata(provider_router)
     return response.model_copy(

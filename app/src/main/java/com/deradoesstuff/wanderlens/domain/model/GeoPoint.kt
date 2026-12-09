@@ -21,6 +21,23 @@ data class GeoPoint(val latitude: Double, val longitude: Double) {
         return String.format(Locale.US, pattern, latitude, longitude)
     }
 
+    /**
+     * Calculates the great-circle distance in meters between this point and [other]
+     * using the Haversine formula (P8.2).
+     */
+    fun distanceMetersTo(other: GeoPoint): Double {
+        val earthRadiusMeters = 6_371_000.0
+        val dLat = Math.toRadians(other.latitude - latitude)
+        val dLon = Math.toRadians(other.longitude - longitude)
+        val lat1Rad = Math.toRadians(latitude)
+        val lat2Rad = Math.toRadians(other.latitude)
+
+        val a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.sin(dLon / 2) * Math.sin(dLon / 2) * Math.cos(lat1Rad) * Math.cos(lat2Rad)
+        val c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+        return earthRadiusMeters * c
+    }
+
     companion object {
         const val MIN_LATITUDE = -90.0
         const val MAX_LATITUDE = 90.0

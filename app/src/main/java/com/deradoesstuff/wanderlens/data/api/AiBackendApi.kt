@@ -9,6 +9,9 @@ import com.deradoesstuff.wanderlens.data.api.dto.GuideFollowUpRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.GuideFollowUpResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.GuideGenerationRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.GuideResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.PhotoValidationResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.QuestGenerationRequestDto
+import com.deradoesstuff.wanderlens.data.api.dto.QuestGenerationResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.HealthDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.ItineraryResponseDto
@@ -113,6 +116,20 @@ interface AiBackendApi {
     suspend fun guideFollowUp(
         @Body body: GuideFollowUpRequestDto,
     ): Response<GuideFollowUpResponseDto>
+
+    /** P8.1: generate safe travel quests for Adventure Mode. */
+    @POST("api/v1/ai/quests/generate")
+    suspend fun questGenerate(
+        @Body body: QuestGenerationRequestDto,
+    ): Response<QuestGenerationResponseDto>
+
+    /** P8.3: validate one photo against one quest objective. */
+    @Multipart
+    @POST("api/v1/ai/quests/validate-photo")
+    suspend fun questValidatePhoto(
+        @Part image: MultipartBody.Part,
+        @Part("objective") objective: RequestBody,
+    ): Response<PhotoValidationResponseDto>
 
     companion object {
         /** Path prefix appended to the resolved base URL. */
