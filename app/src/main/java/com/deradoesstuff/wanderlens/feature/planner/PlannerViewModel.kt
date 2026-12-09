@@ -366,7 +366,7 @@ class PlannerViewModel(
             repository: AiRepository,
             locationSource: suspend () -> GeoPoint? = { null },
             tripRepository: SavedTripRepository? = null,
-        profileTransport: () -> TravelMode? = { null },
+            profileTransport: () -> TravelMode? = { null },
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 PlannerViewModel(

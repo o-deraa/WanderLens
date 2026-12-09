@@ -328,5 +328,33 @@ P8 report: [P8_ADVENTURE_MODE_REPORT.md](P8_ADVENTURE_MODE_REPORT.md).
 
 P9 report: [P9_TRAVEL_COLLECTION_REPORT.md](P9_TRAVEL_COLLECTION_REPORT.md).
 
+## Phase P10.1 — Authentication (IMPLEMENTED — AWAITING USER ACCEPTANCE)
+- [x] **P10.1 backend accounts** — a separate SQLite database (`backend_auth.sqlite3`, git-ignored,
+      versioned schema, explicit migrations, foreign keys, no auto-reset) holding `users`,
+      `auth_sessions` and `auth_throttle`. Accounts are independent of the provider quota file.
+- [x] **P10.1 auth API** — `register`, `login`, `logout`, `me`, `change-password` with typed
+      models, the existing error envelope and OpenAPI docs. No hash is ever returned.
+- [x] **P10.1 password and session security** — Argon2id (19 MiB, t=2, p=1, library salts),
+      15–128 characters with no composition rules, a common-password denylist, no truncation,
+      normalized emails, 32-byte opaque tokens stored only as SHA-256, 30-day absolute expiry,
+      typed 429 throttling on both IP and email, a dummy verification path for unknown accounts.
+- [x] **P10.1 protected AI routes** — every `/api/v1/ai/*` endpoint requires a valid session and
+      answers 401 before any provider work. `/health` and the auth endpoints stay public.
+- [x] **P10.1 Android auth client** — `AuthApi`/DTOs, `AuthRepository`, `SessionManager`,
+      `TokenVault` (Android Keystore AES-256-GCM, app-private, backup-excluded), `AuthViewModel`,
+      Login/Register/ChangePassword screens, and account settings on the Traveler Profile.
+- [x] **P10.1 account-scoped storage** — `Workspace` keys the Room file, the DataStore file and
+      the avatar directory to the immutable account UUID (never the email). Logout closes the
+      database, clears the ViewModel store and cancels its jobs. The P9 guest workspace keeps its
+      original file and profile names and is reachable via **Continue as Guest**.
+- [x] **P10.1 profile defaults** — interests seed Discover/Quest chips, the preferred language is
+      a request default, and the preferred transport still applies only to an untouched draft.
+      An explicit selection always wins; no AI call is made on login or session restore.
+- [ ] **P10.1 device acceptance** — automated tests pass (backend and Android), build and lint
+      clean, live endpoints verified with disposable accounts. Interactive sign-in acceptance is
+      left to the project owner (the MIUI build rejects shell input injection).
+
+P10.1 report: [P10_1_AUTHENTICATION_REPORT.md](P10_1_AUTHENTICATION_REPORT.md).
+
 
 

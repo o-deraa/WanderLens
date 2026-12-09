@@ -34,12 +34,28 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.deradoesstuff.wanderlens.BuildConfig
+import com.deradoesstuff.wanderlens.core.designsystem.FeatureScreen
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutEmptyState
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
 import com.deradoesstuff.wanderlens.core.designsystem.WanderLensIcons
 import com.deradoesstuff.wanderlens.core.location.LocationUpdate
 import com.deradoesstuff.wanderlens.core.prefs.UserPrefs
+import com.deradoesstuff.wanderlens.data.api.AuthClientFactory
+import com.deradoesstuff.wanderlens.data.api.AiBackendEndpoints
+import com.deradoesstuff.wanderlens.data.local.Workspace
+import com.deradoesstuff.wanderlens.data.repository.BackendAuthRepository
+import com.deradoesstuff.wanderlens.data.repository.DeferredAuthRepository
+import com.deradoesstuff.wanderlens.domain.model.Account
+import com.deradoesstuff.wanderlens.domain.model.AuthState
+import com.deradoesstuff.wanderlens.feature.auth.AuthScreen
+import com.deradoesstuff.wanderlens.feature.auth.AuthViewModel
 import com.deradoesstuff.wanderlens.data.local.WanderLensDatabase
 import com.deradoesstuff.wanderlens.data.location.FusedLocationProviderImpl
 import com.deradoesstuff.wanderlens.data.profile.PreferenceProfileStore
@@ -84,6 +100,134 @@ import kotlin.time.Duration.Companion.seconds
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WanderLensApp() {
+    val appContext = LocalContext.current.applicationContext
+    val session = remember { AppSession.get(appContext) }
+    // Recreated per workspace, so no screen can read another account's records.
+    val workspaceOwner = remember { WorkspaceOwner() }
+    var guestMode by remember { mutableStateOf(false) }
+    var epoch by remember { mutableLongStateOf(0L) }
+
+    val authViewModel: AuthViewModel = viewModel(
+        factory = AuthViewModel.factory(
+            // The repository is only bound once a backend answers; until then the ViewModel
+            // reports the current state and never fakes an authenticated session.
+            repository = remember { DeferredAuthRepository(session) },
+        ),
+    )
+    LaunchedEffect(Unit) {
+        // One connect attempt at startup; a failure is an offline state, not a sign-out.
+        session.connect()
+        authViewModel.initialize()
+    }
+    val authState by authViewModel.state.collectAsStateWithLifecycle()
+
+    // The signed-in owner releases everything account-owned before another workspace opens.
+    fun releaseWorkspace() {
+        workspaceOwner.clear()
+        WanderLensDatabase.close()
+        epoch++
+    }
+
+    when (val settled = authState.state) {
+        AuthState.Initializing ->
+            FeatureScreen("WanderLens", "Loading", "Opening your workspace…")
+
+        is AuthState.Unauthenticated, is AuthState.SessionExpired ->
+            if (!guestMode) {
+                AuthScreen(
+                    viewModel = authViewModel,
+                    onContinueAsGuest = {
+                        session.useGuestWorkspace()
+                        guestMode = true
+                    },
+                )
+            } else {
+                WorkspaceGate(
+                    session = session,
+                    owner = workspaceOwner,
+                    epoch = epoch,
+                    account = null,
+                    offline = false,
+                    onSignOut = {}, // Guest mode has no session to revoke.
+                    onChangePassword = { guestMode = false },
+                )
+            }
+
+        is AuthState.Authenticated ->
+            WorkspaceGate(
+                session = session,
+                owner = workspaceOwner,
+                epoch = epoch,
+                account = settled.account,
+                offline = settled.offline,
+                onSignOut = {
+                    authViewModel.logout()
+                    guestMode = false
+                    releaseWorkspace()
+                },
+                onChangePassword = { authViewModel.showChangePassword() },
+            )
+    }
+}
+
+/**
+ * The signed-in (or guest) workspace.
+ *
+ * Wraps the whole feature tree in its own [androidx.lifecycle.ViewModelStoreOwner] so a
+ * sign-out can clear every account-owned ViewModel — cancelling their scopes — *before*
+ * the account's database is closed. Without that, a collector could outlive its database.
+ */
+@Composable
+private fun WorkspaceGate(
+    session: AppSession,
+    owner: WorkspaceOwner,
+    epoch: Long,
+    account: Account?,
+    offline: Boolean,
+    onSignOut: () -> Unit,
+    onChangePassword: () -> Unit,
+) {
+    val workspace = if (account != null) {
+        Workspace.of(account.workspaceId)
+    } else {
+        Workspace.GUEST
+    }
+    session.bindWorkspace(
+        if (account != null) AuthState.Authenticated(account, offline) else AuthState.Unauthenticated,
+    )
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides owner,
+    ) {
+        androidx.compose.runtime.key(epoch) {
+            WanderLensWorkspace(
+                workspace = workspace,
+                account = account,
+                offline = offline,
+                onSignOut = onSignOut,
+                onChangePassword = onChangePassword,
+            )
+        }
+    }
+}
+
+/** A disposable ViewModel store, so one workspace can release every ViewModel it created. */
+private class WorkspaceOwner : androidx.lifecycle.ViewModelStoreOwner {
+    override val viewModelStore = androidx.lifecycle.ViewModelStore()
+
+    fun clear() {
+        viewModelStore.clear()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WanderLensWorkspace(
+    workspace: Workspace,
+    account: Account?,
+    offline: Boolean,
+    onSignOut: () -> Unit,
+    onChangePassword: () -> Unit,
+) {
     val nav = rememberNavController()
     val scope = rememberCoroutineScope()
     val entry by nav.currentBackStackEntryAsState()
@@ -106,15 +250,16 @@ fun WanderLensApp() {
     // than starting a second itinerary.
     val appContext = LocalContext.current.applicationContext
     // P9: one database instance behind one set of repositories, so every screen reads and
-    // writes the same records. Constructed here because the whole app must share it.
-    val database = remember { WanderLensDatabase.get(appContext) }
+    // writes the same records. P10.1: scoped to this workspace, so account A never reads
+    // account B's rows and the legacy guest data keeps its original file.
+    val database = remember(workspace) { WanderLensDatabase.get(appContext, workspace) }
     val savedPlaces = remember { RoomSavedPlaceRepository(database.savedPlaceDao()) }
     val savedTrips = remember { RoomSavedTripRepository(database.savedTripDao()) }
     val discoveries = remember { RoomDiscoveryRepository(database.discoveryDao()) }
     val journal = remember { RoomJournalRepository(database.journalDao()) }
     val localReset = remember { RoomLocalDataReset(database) }
-    // P9.9: the traveler profile is device-local DataStore state, never an account.
-    val profileStore = remember { PreferenceProfileStore(appContext) }
+    // P9.9: the traveler profile is device-local DataStore state, scoped per workspace.
+    val profileStore = remember(workspace) { PreferenceProfileStore(appContext, workspace) }
     val travelerProfile by profileStore.observeProfile().collectAsStateWithLifecycle(
         initialValue = TravelerProfile(),
     )
@@ -134,6 +279,7 @@ fun WanderLensApp() {
         factory = PlannerViewModel.factory(
             repository = BackendAiRepository(
                 configuredBaseUrl = BuildConfig.AI_BACKEND_BASE_URL,
+                defaultLanguage = { travelerProfile.language },
             ),
             locationSource = {
                 val provider = FusedLocationProviderImpl(appContext)
@@ -189,6 +335,9 @@ fun WanderLensApp() {
             },
             itineraryStops = { planner.trip.value.draft.places.map { it.displayTitle } },
             initialInterests = prefs.interests,
+            // Preferences seed unticked chips; an explicit selection still wins.
+            preferredLanguage = { travelerProfile.language },
+            preferredInterests = { travelerProfile.interests },
         ),
     )
 
@@ -578,6 +727,11 @@ fun WanderLensApp() {
                         // The About dialog is part of the profile screen itself.
                         open(Destination.PROFILE)
                     },
+                    // P10.1 account settings, shown only for a real account.
+                    account = account,
+                    workspace = workspace,
+                    onChangePassword = onChangePassword,
+                    onSignOut = onSignOut,
                 )
             }
             composable(Destination.GUIDE.route) {

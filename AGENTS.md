@@ -335,6 +335,44 @@
   consent dialog before sending, and the result goes only into `ai_summary`; `body` is never
   rewritten by model output.
 
+## Accounts and authentication (P10.1)
+- Accounts are local to the backend. `backend/app/services/auth/` owns storage, hashing and
+  sessions; `backend_auth.sqlite3` is a **separate** database from the provider quota file and
+  must never be the same file. Startup applies pending migrations and never resets accounts.
+- **Argon2id only**, 19 MiB / t=2 / p=1, library salts. Password policy is length (15–128) plus
+  a common-password denylist: no composition rules, spaces and Unicode allowed, never truncated.
+- Emails are stored and looked up in one normalized form (`trim` -> NFC -> `casefold`), so the
+  UNIQUE constraint *is* the duplicate check. Never replace it with an application-level check.
+- Session tokens are 32 CSPRNG bytes; only their SHA-256 hash is stored. 30-day absolute expiry,
+  checked together with `revoked_at` on every protected request. No refresh tokens.
+- Wrong password and unknown email return the same 401 and spend the same hashing work, and a
+  dummy verification runs for an unknown account. Throttling counts failures per IP **and** per
+  email in the auth database; `X-Forwarded-For` is never trusted.
+- Changing the password revokes every other session and issues a replacement inside the same
+  request. Login/registration rate limits answer typed 429 with `retry_after_seconds`.
+- Every `/api/v1/ai/*` route depends on `require_authenticated`, so authentication happens
+  before any provider work. `/health` and `/api/v1/auth/*` stay public. Quotas stay global:
+  a second account must not reset provider budget.
+
+### Android side
+- `TokenVault` is the only token store: Keystore AES-256-GCM, app-private, never Room,
+  DataStore, SharedPreferences or a log. Losing the key just means signing in again.
+- The bearer token is added by the interceptor inside the backend-only OkHttp client
+  (`AiBackendClientFactory.tokenProvider`). Never add it to the Geoapify or MapTiler clients.
+- **A network failure is not an invalid session.** Only an explicit 401 clears the token and
+  moves to `SessionExpired`; unreachable backend keeps `Authenticated(offline = true)` so the
+  account can still open its own local collection. Offline revocation cannot be checked —
+  document it, do not pretend otherwise.
+- `Workspace` keys the Room file, the DataStore file and the avatar directory to the immutable
+  account UUID. **Never key storage to an email.** `Workspace.GUEST` keeps the original P9 file
+  names, which is what makes the pre-authentication data a first-class guest workspace.
+- On logout: clear the ViewModel store (cancelling account-owned jobs), close the Room database,
+  then reopen under the next workspace. Never delete persisted travel data because someone
+  signed out, and never migrate guest data into an account automatically.
+- Profile preferences stay defaults: interests seed empty chips, language is a request default,
+  transport applies only to an untouched draft. An explicit selection always wins, and no AI
+  call is made on login or session restore.
+
 ## Mandatory Development Workflow
 
 ### Agent Responsibilities

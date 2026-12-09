@@ -42,6 +42,10 @@ class QuestViewModel(
     /** The active trip's stop names, sent as optional context. Never a coordinate source. */
     private val itineraryStops: () -> List<String> = { emptyList() },
     initialInterests: Collection<QuestCategory> = emptyList(),
+    /** The traveler's preferred language. A default only. */
+    private val preferredLanguage: () -> String? = { null },
+    /** Profile interests, used only to seed an empty selection. */
+    private val preferredInterests: () -> List<QuestCategory> = { emptyList() },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -106,11 +110,19 @@ class QuestViewModel(
             // Coordinates are read only when the user turned sharing on, and only now.
             val location = if (current.shareLocation) locationSource()?.point else null
             val result = aiRepository.generateQuests(
-                interests = current.interests.map { it.name.lowercase() },
+                // Preferences seed the defaults only when the user has picked nothing.
+                interests = current.interests
+                    .ifEmpty {
+                        preferredInterests().take(MAX_INTERESTS)
+                    }
+                    .map { it.name.lowercase() },
                 difficulty = current.difficulty.name.lowercase(),
                 location = location,
                 locationLabel = location?.let { "Your location" },
                 stops = itineraryStops().take(MAX_ITINERARY_STOPS),
+                language = preferredLanguage()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "English",
             )
             when (result) {
                 is AiResult.Success -> {
@@ -316,6 +328,8 @@ class QuestViewModel(
             locationFix: suspend () -> LocatedFix?,
             itineraryStops: () -> List<String> = { emptyList() },
             initialInterests: Collection<QuestCategory> = emptyList(),
+            preferredLanguage: () -> String? = { null },
+            preferredInterests: () -> List<QuestCategory> = { emptyList() },
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 QuestViewModel(
@@ -324,6 +338,8 @@ class QuestViewModel(
                     locationSource = locationFix,
                     itineraryStops = itineraryStops,
                     initialInterests = initialInterests,
+                    preferredLanguage = preferredLanguage,
+                    preferredInterests = preferredInterests,
                 )
             }
         }

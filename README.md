@@ -90,6 +90,9 @@ Debug APK output: `app/build/outputs/apk/debug/app-debug.apk`.
 ## Implementation status
 
 ### Implemented
+- **Accounts (P10.1)** — email/password sign-in against the local backend, Keystore-encrypted
+  session storage, account-scoped Room/DataStore/avatar workspaces, a preserved guest
+  workspace, and account settings on the Traveler Profile.
 - Single-activity Compose app with edge-to-edge layout (`MainActivity.kt`).
 - Material 3 light & dark theme with a custom green palette (`core/designsystem/Theme.kt`).
 - Scaffold with dynamic top bar, back navigation, and profile action (`core/navigation/WanderLensApp.kt`). The top bar is hidden on Explore, where the map uses the full height and Profile moves into the overlay row.
@@ -315,6 +318,32 @@ by the backend.
 
 ---
 
+## Accounts (P10.1)
+
+WanderLens uses simple email/password accounts against its own backend — no third-party
+identity provider, no email delivery, no cloud sync.
+
+- Passwords are hashed with Argon2id (19 MiB, t=2, p=1) and must be 15–128 characters;
+  spaces and Unicode are allowed and nothing is truncated.
+- Sessions are opaque 32-byte tokens with a 30-day absolute expiry. The backend stores only
+  their SHA-256 hash; the app stores the token encrypted with an Android Keystore AES-256-GCM
+  key in app-private storage.
+- Every `/api/v1/ai/*` endpoint requires a valid session, so an anonymous caller cannot spend
+  provider quota. `/api/v1/health` and the `/api/v1/auth/*` endpoints stay public.
+- Each account gets its own Room database, DataStore file and avatar directory, keyed by the
+  immutable account UUID. The pre-authentication P9 data stays reachable as the **guest**
+  workspace; nothing is migrated, renamed or deleted.
+- Logging out closes the account's database, clears its ViewModels and cancels their work, but
+  keeps the account's travel data on the device. Signing back in restores it.
+
+Accounts are stored in `backend_auth.sqlite3` (git-ignored). Backend gate:
+
+```powershell
+cd backend; .\.venv\Scripts\python.exe -m pytest
+```
+
+---
+
 ## Configuration
 
 The Default layer needs no configuration. The Satellite layer needs a MapTiler
@@ -353,7 +382,18 @@ the stale (empty) value.
   fallback is fully live-verified (text, structured output, grounded tool loop,
   and automatic Gemini→Groq switching). Gemini's structured-output and grounded
   runs remain unverified because its free daily quota is exhausted.
-- The backend is unauthenticated and loopback-only. Do not expose it.
+- **Authentication is local to one backend.** Accounts live in `backend_auth.sqlite3` next to
+  the backend, so moving the backend to another machine does not carry accounts with it. A
+  deployed backend needs durable storage for that file, and release traffic must be HTTPS.
+- **Email ownership is unverified and there is no password recovery.** Nothing sends mail, so an
+  address is only a login name. A forgotten password means creating a new account.
+- **Account data is device-local.** Account-scoped isolation is application level: a second
+  account on the same device cannot read the first through the app, but a rooted device can
+  read the files. There is no cloud sync and no backup (`allowBackup="false"`).
+- **Server-side session revocation cannot be checked offline.** An already-issued, locally
+  unexpired session keeps access to its own local collection while the backend is unreachable;
+  only an explicit 401 ends it.
+- The backend binds to loopback. Do not expose it.
 - Backend and app share one Geoapify account quota; the backend counts only its
   own credits.
 - The Explore layout was only exercised on one screen size; small screens,

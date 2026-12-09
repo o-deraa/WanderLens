@@ -15,16 +15,20 @@ import uuid
 from contextlib import asynccontextmanager
 from typing import AsyncIterator
 
-from fastapi import FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Request, Response
+
+from app.api.auth_dependencies import require_authenticated
 
 from app import __version__
-from app.api.routes import ai, health
+from app.api.routes import ai, auth, health
 from app.config import Settings, get_settings
 from app.core.deadline import AiRequestDeadlineMiddleware
 from app.core.handlers import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.redaction import register_secret
 from app.services.ai.providers import build_quota_store, build_router
+from app.services.auth.db import AuthStore
+from app.services.auth.service import AuthService
 from app.services.geoapify.client import GeoapifyClient
 from app.services.geoapify.quota import GeoapifyBudget
 
@@ -96,6 +100,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers["x-request-id"] = request.state.request_id
         return response
 
+    # Accounts live in their own database, opened once per app. Initialisation only applies
+    # pending migrations: existing accounts are never dropped or reset on startup.
+    auth_store = AuthStore(resolved.auth_db_path)
+    app.state.auth_store = auth_store
+    app.state.auth_service = AuthService(auth_store)
+
     register_exception_handlers(app)
     # Outermost guard: one deadline for a whole AI request, across tool execution,
     # retries and provider fallback. Provider timeouts remain inner bounds.
@@ -103,7 +113,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         AiRequestDeadlineMiddleware, seconds=resolved.ai_request_deadline_seconds
     )
     app.include_router(health.router, prefix=API_PREFIX)
-    app.include_router(ai.router, prefix=API_PREFIX)
+    app.include_router(auth.router, prefix=API_PREFIX)
+    # Every AI route is behind a valid session: authentication happens before any
+    # provider work, so an anonymous caller cannot spend provider quota.
+    app.include_router(
+        ai.router, prefix=API_PREFIX, dependencies=[Depends(require_authenticated)]
+    )
     return app
 
 

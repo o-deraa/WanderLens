@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.deradoesstuff.wanderlens.data.local.Workspace
 import com.deradoesstuff.wanderlens.domain.model.QuestCategory
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.model.TravelerProfile
@@ -15,11 +16,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 /**
- * Local Traveler Profile store (P9.9).
+ * Local Traveler Profile store (P9.9), now scoped to a [Workspace] (P10.1).
  *
  * DataStore holds the small fields; the avatar is a file in app-private storage and only its
- * file name is stored here. Both are covered by "clear app data" and gone on uninstall, which
- * is the documented local-data behaviour.
+ * file name is stored here. The store file and the avatar directory are both derived from the
+ * workspace, so two accounts on one device cannot see each other's profile — and the guest
+ * workspace keeps the original names, so the pre-authentication profile stays intact.
  *
  * Nothing in this class touches a network: the profile is never uploaded anywhere.
  */
@@ -27,10 +29,25 @@ private val Context.profileDataStore: DataStore<Preferences> by preferencesDataS
     name = "wanderlens_profile",
 )
 
-class PreferenceProfileStore(context: Context) : TravelerProfileRepository {
+class PreferenceProfileStore(
+    context: Context,
+    private val workspace: Workspace = Workspace.GUEST,
+) : TravelerProfileRepository {
 
     private val appContext = context.applicationContext
-    private val dataStore = appContext.profileDataStore
+
+    /**
+     * The DataStore delegate names a single file, so an account store is created directly.
+     * One instance per workspace per process — the delegate would otherwise be the only
+     * allowed instance for a name.
+     */
+    private val dataStore: DataStore<Preferences> = if (workspace.isGuest) {
+        appContext.profileDataStore
+    } else {
+        androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(
+            produceFile = { File(appContext.filesDir, "datastore/${workspace.profileStoreName}.preferences_pb") },
+        )
+    }
 
     override fun observeProfile(): Flow<TravelerProfile> = dataStore.data.map { prefs ->
         TravelerProfile(
@@ -68,7 +85,8 @@ class PreferenceProfileStore(context: Context) : TravelerProfileRepository {
      * Reset the profile only.
      *
      * Deliberately narrow: the Travel Collection, quests and journal live in Room and are
-     * untouched, because "reset my name" must never be able to delete someone's trips.
+     * untouched, because "reset my name" must never be able to delete someone's trips. Scoped
+     * to this workspace, so resetting the guest profile cannot touch an account's.
      */
     override suspend fun reset() {
         dataStore.edit { prefs ->
@@ -79,8 +97,9 @@ class PreferenceProfileStore(context: Context) : TravelerProfileRepository {
     }
 
     // ------------------------------------------------------------------------- avatar
-    /** App-private avatar directory; the file is never shared or exported. */
-    fun avatarDirectory(): File = File(appContext.filesDir, AVATAR_DIR).apply { mkdirs() }
+    /** App-private avatar directory for this workspace; never shared or exported. */
+    fun avatarDirectory(): File =
+        File(appContext.filesDir, workspace.avatarDirectory).apply { mkdirs() }
 
     /** Copy [source] into private storage under a stable name, returning the file name. */
     fun saveAvatar(source: File): String? = runCatching {
@@ -93,6 +112,7 @@ class PreferenceProfileStore(context: Context) : TravelerProfileRepository {
         fileName?.let { name -> File(avatarDirectory(), name).takeIf { it.exists() } }
 
     companion object {
+        /** Legacy guest directory name. Kept so an existing avatar is not orphaned. */
         const val AVATAR_DIR = "avatar"
 
         private val KEY_NAME = stringPreferencesKey("display_name")
