@@ -64,7 +64,7 @@ class TravelIntent(BaseModel):
     #: Only present when the user stated a time budget.
     available_minutes: Annotated[int, Field(gt=0, le=1440)] | None = None
     #: Only present when the user stated a budget. Never guessed.
-    budget_amount: Annotated[float, Field(ge=0)] | None = None
+    budget_amount: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
     budget_currency: Annotated[str, Field(min_length=3, max_length=3)] | None = None
 
     transport: TransportPreference | None = None

@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -20,7 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -31,11 +32,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -48,6 +51,7 @@ import com.deradoesstuff.wanderlens.data.profile.PreferenceProfileStore
 import com.deradoesstuff.wanderlens.domain.model.QuestCategory
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.model.TravelerProfile
+import com.deradoesstuff.wanderlens.feature.lens.ImageProcessing
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -81,19 +85,29 @@ fun TravelerProfileScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                // The picked image is copied into app-private storage; it is never uploaded.
-                val copied = withContext(Dispatchers.IO) {
-                    val temp = File(context.cacheDir, "avatar_pick.jpg")
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            temp.outputStream().use { input.copyTo(it) }
+                // Re-encode via ImageProcessing off the main thread so EXIF/GPS metadata is stripped.
+                val saved = withContext(Dispatchers.IO) {
+                    val temp = File.createTempFile("avatar_pick_", ".jpg", context.cacheDir)
+                    val processed = File.createTempFile("avatar_clean_", ".jpg", context.cacheDir)
+                    try {
+                        val copied = runCatching {
+                            context.contentResolver.openInputStream(uri)?.use { input ->
+                                temp.outputStream().use { input.copyTo(it) }
+                            }
+                            temp.exists() && temp.length() > 0L
+                        }.getOrDefault(false)
+                        if (copied && ImageProcessing.process(temp, processed) != null) {
+                            store.saveAvatar(processed)
+                        } else {
+                            null
                         }
-                        temp
-                    }.getOrNull()
+                    } finally {
+                        temp.delete()
+                        processed.delete()
+                    }
                 }
-                if (copied != null) {
-                    viewModel.setAvatar(store.saveAvatar(copied))
-                    copied.delete()
+                if (saved != null) {
+                    viewModel.setAvatar(saved)
                 }
             }
         }
@@ -225,15 +239,24 @@ private fun HeaderCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            val avatarBitmap by produceState<ImageBitmap?>(initialValue = null, avatarFile) {
+                value = withContext(Dispatchers.IO) {
+                    avatarFile?.let { file ->
+                        android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+                            ?.asImageBitmap()
+                    }
+                }
+            }
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(64.dp),
+                modifier = Modifier
+                    .size(64.dp)
+                    .clickable(onClickLabel = "Choose profile photo", onClick = onPickAvatar),
             ) {
-                if (avatarFile != null) {
+                if (avatarBitmap != null) {
                     Image(
-                        bitmap = android.graphics.BitmapFactory.decodeFile(avatarFile.absolutePath)
-                            .asImageBitmap(),
+                        bitmap = checkNotNull(avatarBitmap),
                         contentDescription = "Profile avatar",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(64.dp),
@@ -284,32 +307,41 @@ private fun EditForm(state: TravelerProfileUiState, viewModel: TravelerProfileVi
                 modifier = Modifier.fillMaxWidth(),
             )
             Text("Interests (up to ${TravelerProfile.MAX_INTERESTS})", style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 QuestCategory.entries.forEach { category ->
-                    FilterChip(
+                    WanderLensChip(
                         selected = category in state.draft.interests,
                         onClick = { viewModel.toggleInterest(category) },
-                        label = { Text(category.label) },
+                        label = category.label,
                     )
                 }
             }
             Text("Preferred language", style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 TravelerProfile.LANGUAGES.forEach { language ->
-                    FilterChip(
+                    WanderLensChip(
                         selected = state.draft.language == language,
                         onClick = { viewModel.setLanguage(language) },
-                        label = { Text(language) },
+                        label = language,
                     )
                 }
             }
             Text("Preferred transport", style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 TravelMode.entries.forEach { mode ->
-                    FilterChip(
+                    WanderLensChip(
                         selected = state.draft.transport == mode,
                         onClick = { viewModel.setTransport(mode) },
-                        label = { Text(mode.label) },
+                        label = mode.label,
                     )
                 }
             }

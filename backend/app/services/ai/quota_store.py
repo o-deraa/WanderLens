@@ -275,13 +275,17 @@ class QuotaStore:
         quota-reset time) wins over the default cooldown when it is longer.
         """
         moment = now or datetime.now(UTC)
-        current = self.circuit(provider)
-        failures = current.consecutive_failures + 1
-        open_until: str | None = current.open_until
-        if failures >= threshold:
-            cooldown = max(cooldown_seconds, retry_after_seconds or 0)
-            open_until = (moment + timedelta(seconds=cooldown)).isoformat()
         with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM circuit_state WHERE provider=?", (provider,)
+            ).fetchone()
+            prev_failures = row["consecutive_failures"] if row is not None else 0
+            prev_open_until = row["open_until"] if row is not None else None
+            failures = prev_failures + 1
+            open_until: str | None = prev_open_until
+            if failures >= threshold:
+                cooldown = max(cooldown_seconds, retry_after_seconds or 0)
+                open_until = (moment + timedelta(seconds=cooldown)).isoformat()
             conn.execute(
                 """
                 INSERT INTO circuit_state

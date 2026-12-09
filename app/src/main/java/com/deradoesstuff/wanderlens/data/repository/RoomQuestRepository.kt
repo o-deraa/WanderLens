@@ -68,11 +68,19 @@ class RoomQuestRepository(
 
     override suspend fun addQuests(quests: List<Quest>) {
         if (quests.isEmpty()) return
-        // IGNORE on the primary key: a regenerated quest never overwrites an accepted one.
-        dao.insertQuests(quests.map { it.toEntity(clock()) })
-        dao.insertObjectives(
-            quests.flatMap { quest -> quest.objectives.mapIndexed { i, o -> o.toEntity(quest.id, i) } },
-        )
+        // IGNORE on the primary key: a regenerated quest never overwrites an accepted or
+        // completed quest or wipes its objectives.
+        db.withTransaction {
+            val rowIds = dao.insertQuests(quests.map { it.toEntity(clock()) })
+            val newObjectives = quests.zip(rowIds)
+                .filter { (_, rowId) -> rowId != -1L }
+                .flatMap { (quest, _) ->
+                    quest.objectives.mapIndexed { i, o -> o.toEntity(quest.id, i) }
+                }
+            if (newObjectives.isNotEmpty()) {
+                dao.insertObjectives(newObjectives)
+            }
+        }
     }
 
     override suspend fun acceptQuest(questId: String): Result<Quest> = db.withTransaction {

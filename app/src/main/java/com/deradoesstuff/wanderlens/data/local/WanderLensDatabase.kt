@@ -295,7 +295,7 @@ interface QuestDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertQuests(quests: List<QuestEntity>): List<Long>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertObjectives(objectives: List<QuestObjectiveEntity>)
 
     @Query("UPDATE quests SET status = :status, updated_at = :now WHERE quest_id = :questId")

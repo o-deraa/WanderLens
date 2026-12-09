@@ -499,6 +499,30 @@ class CollectionRepositoryTest {
     }
 
     @Test
+    fun `adding quests again preserves existing quest progress and completions`() = runTest {
+        val repo = questRepo()
+        val initial = quest(id = "q-keep")
+        repo.addQuests(listOf(initial))
+        repo.acceptQuest("q-keep")
+        val fix = UserLocation(GeoPoint(-7.6079, 110.2038), accuracyMeters = 8f, timestampMillis = now)
+        assertTrue(repo.completeGpsObjective("q-keep", "o1", fix).isSuccess)
+
+        val duplicateFromAi = initial.copy(
+            title = "Changed title",
+            status = QuestStatus.AVAILABLE,
+            objectives = listOf(QuestObjective("o2", "Brand new", QuestValidationType.SELF_REPORTED)),
+        )
+        repo.addQuests(listOf(duplicateFromAi, quest(id = "q-new")))
+
+        val all = repo.getQuests().first()
+        assertEquals(2, all.size)
+        val preserved = all.first { it.id == "q-keep" }
+        assertEquals(QuestStatus.COMPLETED, preserved.status)
+        assertEquals(listOf("o1"), preserved.objectives.map { it.id })
+        assertTrue(preserved.objectives.single().isCompleted)
+    }
+
+    @Test
     fun `deleting a trip cascades to its stops`() = runTest {
         val trips = RoomSavedTripRepository(db.savedTripDao())
         trips.save(trip())

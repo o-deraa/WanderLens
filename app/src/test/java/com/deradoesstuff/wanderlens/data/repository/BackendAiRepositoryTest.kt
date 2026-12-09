@@ -4,6 +4,7 @@ import com.deradoesstuff.wanderlens.data.api.AiBackendApi
 import com.deradoesstuff.wanderlens.data.api.dto.AiStatusDto
 import com.deradoesstuff.wanderlens.data.api.dto.ChatRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.ChatResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.FollowUpAnswerDto
 import com.deradoesstuff.wanderlens.data.api.dto.GeoPointDto
 import com.deradoesstuff.wanderlens.data.api.dto.GroundedChatRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.GroundedChatResponseDto
@@ -27,8 +28,10 @@ import com.deradoesstuff.wanderlens.data.api.dto.NearbyRestaurantItemDto
 import com.deradoesstuff.wanderlens.data.api.dto.NearbyRestaurantRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.NearbyRestaurantResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.PhotoValidationResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.QuestDto
 import com.deradoesstuff.wanderlens.data.api.dto.QuestGenerationRequestDto
 import com.deradoesstuff.wanderlens.data.api.dto.QuestGenerationResponseDto
+import com.deradoesstuff.wanderlens.data.api.dto.QuestPlaceDto
 import com.deradoesstuff.wanderlens.data.api.dto.VisionFollowUpResponseDto
 import com.deradoesstuff.wanderlens.data.api.dto.VisionDetectedDto
 import com.deradoesstuff.wanderlens.data.api.dto.VisionResultDto
@@ -144,13 +147,16 @@ class BackendAiRepositoryTest {
             Response.success(NearbyRestaurantResponseDto())
         var lastMatchRequest: LandmarkMatchRequestDto? = null
 
+        var lastFollowUpImage: MultipartBody.Part? = null
+
         override suspend fun visionFollowUp(
-            image: RequestBody,
+            image: MultipartBody.Part,
             question: RequestBody,
             mode: RequestBody,
             history: RequestBody?,
         ): Response<VisionFollowUpResponseDto> {
             throwOn?.let { throw it }
+            lastFollowUpImage = image
             return followUpResponse
         }
 
@@ -694,5 +700,85 @@ class BackendAiRepositoryTest {
         assertNull(repo.resolveBackend())
         val error = (repo.groundedChat("x") as AiResult.Failure).error
         assertTrue(error is AiError.NetworkUnavailable)
+    }
+
+    @Test
+    fun `visionFollowUp uploads image as a multipart file part`() = runTest {
+        val temp = java.io.File.createTempFile("lens_followup_", ".jpg").apply {
+            writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()))
+        }
+        try {
+            val api = FakeApi().apply {
+                followUpResponse = Response.success(
+                    VisionFollowUpResponseDto(answer = FollowUpAnswerDto(answer = "Built in 1890.")),
+                )
+            }
+            val res = repository(api).visionFollowUp(
+                image = temp,
+                question = "When was it built?",
+                mode = "landmark",
+                history = emptyList(),
+            )
+            assertTrue(res is AiResult.Success)
+            val disposition = api.lastFollowUpImage?.headers?.get("Content-Disposition") ?: ""
+            assertTrue("Expected multipart image field", disposition.contains("name=\"image\""))
+        } finally {
+            temp.delete()
+        }
+    }
+
+    @Test
+    fun `generateQuests handles nullable point on QuestPlaceDto safely`() = runTest {
+        val api = FakeApi().apply {
+            questResponse = Response.success(
+                QuestGenerationResponseDto(
+                    quests = listOf(
+                        QuestDto(
+                            id = "q1",
+                            title = "City Stroll",
+                            providerDestination = QuestPlaceDto(
+                                placeId = "p1",
+                                name = "Unknown Plaza",
+                                point = null,
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        }
+        val res = repository(api).generateQuests(
+            interests = listOf("exploration"),
+            difficulty = "easy",
+            durationMinutes = 30,
+            location = null,
+            locationLabel = null,
+            stops = emptyList(),
+            language = "English",
+        ) as AiResult.Success
+        assertNull(res.data.quests.single().providerDestination)
+    }
+
+    @Test
+    fun `generateGuide caps itinerary stops at 10 and address length at 400`() = runTest {
+        val api = FakeApi()
+        val destination = com.deradoesstuff.wanderlens.domain.model.GuideDestination(
+            placeId = "p1",
+            name = "Borobudur",
+            formattedAddress = "A".repeat(500),
+            point = GeoPoint(-7.6079, 110.2038),
+        )
+        val stops = (1..15).map { "Stop $it" }
+        val res = repository(api).generateGuide(
+            destination = destination,
+            language = "English",
+            depth = com.deradoesstuff.wanderlens.domain.model.GuideDepth.SHORT,
+            interests = emptyList(),
+            location = null,
+            locationLabel = null,
+            stops = stops,
+        )
+        assertTrue(res is AiResult.Success)
+        assertEquals(400, api.lastGuideRequest?.place?.formattedAddress?.length)
+        assertEquals(10, api.lastGuideRequest?.itinerary?.stops?.size)
     }
 }

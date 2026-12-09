@@ -12,7 +12,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import com.deradoesstuff.wanderlens.core.designsystem.LocationSharePill
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -68,10 +69,10 @@ internal fun ModeSelector(
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             LensMode.entries.forEach { mode ->
-                FilterChip(
+                WanderLensChip(
                     selected = mode == selected,
                     onClick = { onSelect(mode) },
-                    label = { Text(mode.label) },
+                    label = mode.label,
                     // The chip text alone is not enough for a screen reader.
                     modifier = Modifier.semantics {
                         contentDescription = "${mode.label} mode: ${mode.description}"
@@ -95,22 +96,23 @@ internal fun LocationConsent(
     onChange: (Boolean) -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text("Share my location", style = MaterialTheme.typography.bodyMedium)
-            Text(
-                "Off by default. Used only to narrow nearby results; it never proves what " +
-                    "a place is.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(
-            checked = shared,
-            onCheckedChange = onChange,
+        LocationSharePill(
+            enabled = shared,
+            onToggle = onChange,
+            activeLabel = "Location on",
+            inactiveLabel = "Location off",
             modifier = Modifier.semantics { contentDescription = "Share my location" },
+        )
+        Text(
+            "Off by default. Used only to narrow nearby results; it never proves what " +
+                "a place is.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
         )
     }
 }

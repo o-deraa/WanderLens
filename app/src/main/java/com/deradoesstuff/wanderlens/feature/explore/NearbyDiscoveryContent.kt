@@ -10,8 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,17 +58,10 @@ fun NearbyDiscoveryContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             listOf(1000.0 to "1 km", 2000.0 to "2 km", 5000.0 to "5 km", 10000.0 to "10 km").forEach { (r, label) ->
-                val isSel = nearbyRadiusMeters == r
-                FilterChip(
-                    selected = isSel,
+                WanderLensChip(
+                    selected = nearbyRadiusMeters == r,
                     onClick = { onSetNearbyRadius(r) },
-                    label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        labelColor = MaterialTheme.colorScheme.onSurface,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
+                    label = label,
                 )
             }
         }

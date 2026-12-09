@@ -258,4 +258,22 @@ class ExploreViewModelGeospatialTest {
         vm.clearRoute()
         assertNull(vm.route.value)
     }
+
+    @Test
+    fun focusExternalPlaceStaysInExploreModeInsteadOfOpeningRouteFlow() = runTest {
+        val vm = ExploreViewModel(locationProvider = FakeLocationProvider())
+        vm.openRoutePlanning()
+        assertEquals(ExploreUiMode.ROUTE_PLANNING, vm.uiMode.value)
+
+        val place = Place(
+            id = "p-ext",
+            name = "House of Sampoerna",
+            formattedAddress = "Surabaya",
+            point = GeoPoint(-7.2306, 112.7342),
+        )
+        vm.focusExternalPlace(place)
+
+        assertEquals(ExploreUiMode.EXPLORE, vm.uiMode.value)
+        assertEquals(place, vm.selectedPlace.value)
+    }
 }

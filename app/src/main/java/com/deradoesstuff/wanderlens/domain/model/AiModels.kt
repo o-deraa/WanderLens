@@ -243,7 +243,7 @@ fun AiError.userFacingMessage(): String = when (this) {
         "Cannot reach the WanderLens backend. Start it locally and check the device connection."
     is AiError.ProviderError -> "The AI provider reported an error. You can retry."
     is AiError.MalformedResponse -> "The AI response could not be read. You can retry."
-    is AiError.InvalidRequest -> "The request was rejected: $message"
+    is AiError.InvalidRequest -> "The request could not be completed. Please adjust your input and try again."
     AiError.Cancelled -> "Request cancelled."
-    is AiError.Unknown -> "Something went wrong: $message"
+    is AiError.Unknown -> "Something went wrong. Please try again."
 }

@@ -5,7 +5,8 @@ Schemas for Quest generation and Photo Evidence validation (P8.1, P8.3).
 from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
-from app.schemas.grounded import GeoPoint, PlaceReference
+from app.schemas.grounded import GeoPoint
+from app.services.geoapify.models import VerifiedPlace
 
 QuestCategoryType = Literal[
     "exploration",
@@ -41,7 +42,7 @@ class QuestSchema(BaseModel):
     # `ge=1`, not `gt=0`: Gemini rejects the `exclusiveMinimum` that `gt` emits in a
     # response schema, which failed every generation. The range is identical.
     estimated_minutes: Annotated[int, Field(ge=1, le=480)] = 30
-    provider_destination: PlaceReference | None = None
+    provider_destination: VerifiedPlace | None = None
 
 
 class QuestGenerationRequest(BaseModel):

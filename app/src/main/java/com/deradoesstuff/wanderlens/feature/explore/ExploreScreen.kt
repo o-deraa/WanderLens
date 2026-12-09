@@ -45,8 +45,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetScaffoldState
 import androidx.compose.material3.rememberStandardBottomSheetState
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -265,9 +264,10 @@ fun ExploreScreen(
 
     LaunchedEffect(permission) { vm.onPermissionChanged(permission) }
 
-    // Location tracking lives exactly as long as this destination is composed.
+    // Location and heading tracking run only while Explore is actually started/visible.
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.onScreenStarted() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.onScreenStopped() }
     DisposableEffect(vm) {
-        vm.onScreenStarted()
         onDispose { vm.onScreenStopped() }
     }
 
@@ -324,7 +324,7 @@ fun ExploreScreen(
                     locationSummary = location.summaryText(),
                     headingSummary = heading.summaryText(),
                     onClearSelection = vm::clearSelectedPoint,
-                    onSelectPlace = vm::selectPlace,
+                    onSelectPlace = vm::handleSearchResultSelection,
                     onSetNearbyRadius = vm::setNearbyRadius,
                     onSetTravelMode = vm::setTravelMode,
                     onAddStop = vm::addStop,
@@ -370,20 +370,27 @@ fun ExploreScreen(
                 )
 
                 // Top cluster: search row first, then the controls, so nothing can overlap.
+                // Horizontal padding is applied per non-scrolling row so the category chip strip
+                // can scroll edge-to-edge without clipping 12 dp inside the screen edge.
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         SearchBar(
                             query = query,
                             searchState = searchState,
                             onQueryChange = vm::updateQuery,
                             onClearQuery = vm::clearQuery,
-                            onSelectPlace = vm::selectPlace,
+                            onSelectPlace = vm::handleSearchResultSelection,
                             modifier = Modifier.weight(1f),
                         )
                         ProfileButton(onClick = onProfile, modifier = Modifier.padding(start = 8.dp))
@@ -401,6 +408,7 @@ fun ExploreScreen(
                             onFit = vm::fitItinerary,
                             onClear = vm::clearItinerary,
                             onBackToTrip = onReturnToTrip,
+                            modifier = Modifier.padding(horizontal = 12.dp),
                         )
                     }
 
@@ -415,11 +423,14 @@ fun ExploreScreen(
                                     LocationBannerAction.NONE -> Unit
                                 }
                             },
+                            modifier = Modifier.padding(horizontal = 12.dp),
                         )
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.End,
                     ) {
                         MapControls(
@@ -489,21 +500,16 @@ private fun CategoryChipsRow(
 ) {
     androidx.compose.foundation.lazy.LazyRow(
         modifier = modifier,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(com.deradoesstuff.wanderlens.domain.model.PlaceCategory.entries.size) { index ->
             val category = com.deradoesstuff.wanderlens.domain.model.PlaceCategory.entries[index]
-            val isSelected = selectedCategory == category
-            FilterChip(
-                selected = isSelected,
+            WanderLensChip(
+                selected = selectedCategory == category,
                 onClick = { onSelectCategory(category) },
-                label = { Text(category.label, maxLines = 1) },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    labelColor = MaterialTheme.colorScheme.onSurface,
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
+                label = category.label,
+                elevated = true,
             )
         }
     }

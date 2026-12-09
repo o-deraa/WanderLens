@@ -28,7 +28,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import com.deradoesstuff.wanderlens.core.designsystem.LocationSharePill
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -259,10 +260,10 @@ private fun ControlsCard(state: TourGuideUiState, viewModel: TourGuideViewModel)
             Text("Depth", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 GuideDepth.entries.forEach { depth ->
-                    FilterChip(
+                    WanderLensChip(
                         selected = state.depth == depth,
                         onClick = { viewModel.setDepth(depth) },
-                        label = { Text(depth.label) },
+                        label = depth.label,
                     )
                 }
             }
@@ -275,26 +276,30 @@ private fun ControlsCard(state: TourGuideUiState, viewModel: TourGuideViewModel)
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 GuideInterest.entries.forEach { interest ->
-                    FilterChip(
+                    WanderLensChip(
                         selected = interest in state.interests,
                         onClick = { viewModel.toggleInterest(interest) },
-                        label = { Text(interest.label) },
+                        label = interest.label,
                     )
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Share my location", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "Off by default. Used only while this screen is open.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = state.locationShared,
-                    onCheckedChange = viewModel::setLocationShared,
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                LocationSharePill(
+                    enabled = state.locationShared,
+                    onToggle = viewModel::setLocationShared,
+                    activeLabel = "Location on",
+                    inactiveLabel = "Location off",
+                )
+                Text(
+                    "Off by default. Used only while this screen is open.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
                 )
             }
 

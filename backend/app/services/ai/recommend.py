@@ -96,7 +96,7 @@ class _IntentExtraction(BaseModel):
     #: 0 means the user stated no time budget.
     available_minutes: Annotated[int, Field(ge=0, le=1440)] = 0
     #: 0 means the user stated no budget.
-    budget_amount: Annotated[float, Field(ge=0)] = 0.0
+    budget_amount: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0.0
     #: Empty means the user stated no currency.
     budget_currency: Annotated[str, Field(max_length=3)] = ""
     transport: _TransportChoice = "unspecified"
@@ -249,7 +249,7 @@ class RecommendationService:
         # Sentinels become None again: an unstated constraint stays unknown.
         minutes = extraction.available_minutes or None
         budget = extraction.budget_amount or None
-        currency = extraction.budget_currency or None
+        currency = _normalise_currency(extraction.budget_currency)
         for name, value in (
             ("available_minutes", minutes),
             ("budget_amount", budget),
@@ -373,23 +373,25 @@ class RecommendationService:
             )
 
         # Call 2: rank the real candidates. This is the only other provider round-trip.
+        rank_failed = False
         try:
             ranked = await self._rank(request.prompt, places)
         except ApiError as exc:
             logger.info("ranking failed, keeping verified places unranked: %s", exc)
             ranked = []
+            rank_failed = True
             failures.append("Places could not be ranked for your request.")
         recommendations = self._assemble(places, ranked, intent, request.max_results)
 
         grounding: str = "verified"
-        if tool_failed:
-            grounding = "partial"
+        if tool_failed or rank_failed:
+            grounding = "partial" if recommendations else "unverified"
         if intent.area.origin != "user_selected":
             # A default region is a weaker basis than an explicit position.
             grounding = "partial" if grounding == "verified" else grounding
 
         return IntentBasedRecommendationResponse(
-            status="partial" if tool_failed else "ok",
+            status="partial" if (tool_failed or rank_failed) else "ok",
             intent=intent,
             recommendations=recommendations,
             grounding=grounding,  # type: ignore[arg-type]
@@ -526,3 +528,22 @@ class RecommendationService:
 
     def _model_name(self) -> str:
         return getattr(self._ai, "model_name", "") or ""
+
+
+_CURRENCY_SYMBOLS: dict[str, str] = {
+    "RP": "IDR",
+    "IDR": "IDR",
+    "$": "USD",
+    "US$": "USD",
+    "€": "EUR",
+    "£": "GBP",
+    "¥": "JPY",
+}
+
+
+def _normalise_currency(raw: str | None) -> str | None:
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return None
+    mapped = _CURRENCY_SYMBOLS.get(cleaned.upper(), cleaned.upper())
+    return mapped if len(mapped) == 3 and mapped.isalpha() else None

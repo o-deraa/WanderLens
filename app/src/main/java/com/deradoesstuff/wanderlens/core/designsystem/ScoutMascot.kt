@@ -37,6 +37,9 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -150,6 +153,10 @@ private class ScoutPaths {
         close()
     }
     val eyeClip = Path().apply { addOval(Rect(Offset(EX, EY), ER + 1f)) }
+    val upperLid = Path()
+    val upperLash = Path()
+    val lowerLid = Path()
+    val lowerLash = Path()
     val zSmall = zPath(12f)
     val zBig = zPath(18f)
 
@@ -207,58 +214,7 @@ fun ScoutMascot(
     val shiver = tr.pose("shiver") { it.shiver }
     val look = tr.pose("look") { it.look }
 
-    val inf = rememberInfiniteTransition(label = "scout-loop")
-    val phaseState = inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing)),
-        label = "phase",
-    )
-    val blinkState = inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            keyframes {
-                durationMillis = 4200
-                0f at 0
-                0f at 3800 using LinearEasing
-                1f at 3890 using FastOutSlowInEasing
-                0f at 4040 using FastOutSlowInEasing
-                0f at 4200
-            },
-        ),
-        label = "blink",
-    )
-    val lookXState = inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            keyframes {
-                durationMillis = 7000
-                0f at 0
-                -6f at 1800 using FastOutSlowInEasing
-                7f at 3800 using FastOutSlowInEasing
-                2f at 5600 using FastOutSlowInEasing
-                0f at 7000 using FastOutSlowInEasing
-            },
-        ),
-        label = "lookX",
-    )
-    val lookYState = inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            keyframes {
-                durationMillis = 7000
-                0f at 0
-                2f at 1800 using FastOutSlowInEasing
-                -4f at 3800 using FastOutSlowInEasing
-                3f at 5600 using FastOutSlowInEasing
-                0f at 7000 using FastOutSlowInEasing
-            },
-        ),
-        label = "lookY",
-    )
+    val loop = rememberLoopValues(motion)
 
     val semanticsModifier = if (contentDescription != null) {
         Modifier.semantics { this.contentDescription = contentDescription }
@@ -279,10 +235,10 @@ fun ScoutMascot(
                 sweat = sweat.value, blush = blush.value, lean = lean.value,
                 zzz = zzz.value, shiver = shiver.value, look = look.value,
             ),
-            phase = if (motion) phaseState.value else 0f,
-            blink = if (motion) blinkState.value else 0f,
-            lookX = if (motion) lookXState.value else 0f,
-            lookY = if (motion) lookYState.value else 0f,
+            phase = if (motion) loop.phase.value else 0f,
+            blink = if (motion) loop.blink.value else 0f,
+            lookX = if (motion) loop.lookX.value else 0f,
+            lookY = if (motion) loop.lookY.value else 0f,
             celebrate = mood == ScoutMood.Celebrate,
         )
         val unit = if (portrait) 310f else 400f
@@ -324,11 +280,85 @@ private fun Transition<ScoutMood>.pose(label: String, pick: (Pose) -> Float): St
         label = label,
     ) { pick(poseOf(it)) }
 
+private class LoopValues(
+    val phase: State<Float>,
+    val blink: State<Float>,
+    val lookX: State<Float>,
+    val lookY: State<Float>,
+) {
+    companion object {
+        private val ZeroState = object : State<Float> {
+            override val value: Float get() = 0f
+        }
+        val STILL = LoopValues(ZeroState, ZeroState, ZeroState, ZeroState)
+    }
+}
+
+@Composable
+private fun rememberLoopValues(motion: Boolean): LoopValues {
+    if (!motion) return LoopValues.STILL
+    val inf = rememberInfiniteTransition(label = "scout-loop")
+    val phase = inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing)),
+        label = "phase",
+    )
+    val blink = inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            keyframes {
+                durationMillis = 4200
+                0f at 0
+                0f at 3800 using LinearEasing
+                1f at 3890 using FastOutSlowInEasing
+                0f at 4040 using FastOutSlowInEasing
+                0f at 4200
+            },
+        ),
+        label = "blink",
+    )
+    val lookX = inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            keyframes {
+                durationMillis = 7000
+                0f at 0
+                -6f at 1800 using FastOutSlowInEasing
+                7f at 3800 using FastOutSlowInEasing
+                2f at 5600 using FastOutSlowInEasing
+                0f at 7000 using FastOutSlowInEasing
+            },
+        ),
+        label = "lookX",
+    )
+    val lookY = inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            keyframes {
+                durationMillis = 7000
+                0f at 0
+                2f at 1800 using FastOutSlowInEasing
+                -4f at 3800 using FastOutSlowInEasing
+                3f at 5600 using FastOutSlowInEasing
+                0f at 7000 using FastOutSlowInEasing
+            },
+        ),
+        label = "lookY",
+    )
+    return remember(phase, blink, lookX, lookY) { LoopValues(phase, blink, lookX, lookY) }
+}
+
 /** Honours the system "remove animations" / animator-scale-0 setting. */
 @Composable
 private fun rememberMotionEnabled(): Boolean {
     val resolver = LocalContext.current.contentResolver
-    return remember(resolver) {
+    var resumeTick = remember { mutableIntStateOf(0) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { resumeTick.intValue++ }
+    return remember(resolver, resumeTick.intValue) {
         Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
     }
 }
@@ -463,35 +493,39 @@ private fun DrawScope.drawEye(f: Frame, p: ScoutPaths) {
     clipPath(p.eyeClip) {
         if (dl > -78f || dr > -78f) {
             val mid = EY + (dl + dr) / 2f + pose.upperBow + 10f * f.blink
-            val lid = Path().apply {
+            p.upperLid.apply {
+                reset()
                 moveTo(EX - 90f, EY - 100f)
                 lineTo(EX + 90f, EY - 100f)
                 lineTo(EX + 90f, EY + dr)
                 quadraticTo(EX, mid, EX - 90f, EY + dl)
                 close()
             }
-            drawPath(lid, Body)
-            val edge = Path().apply {
+            drawPath(p.upperLid, Body)
+            p.upperLash.apply {
+                reset()
                 moveTo(EX - 90f, EY + dl)
                 quadraticTo(EX, mid, EX + 90f, EY + dr)
             }
-            drawPath(edge, lash, style = Stroke(width = 4f, cap = StrokeCap.Round))
+            drawPath(p.upperLash, lash, style = Stroke(width = 4f, cap = StrokeCap.Round))
         }
         if (pose.lowerD < 78f) {
             val mid = EY + pose.lowerD + pose.lowerBow
-            val lid = Path().apply {
+            p.lowerLid.apply {
+                reset()
                 moveTo(EX - 90f, EY + 100f)
                 lineTo(EX + 90f, EY + 100f)
                 lineTo(EX + 90f, EY + pose.lowerD)
                 quadraticTo(EX, mid, EX - 90f, EY + pose.lowerD)
                 close()
             }
-            drawPath(lid, Body)
-            val edge = Path().apply {
+            drawPath(p.lowerLid, Body)
+            p.lowerLash.apply {
+                reset()
                 moveTo(EX - 90f, EY + pose.lowerD)
                 quadraticTo(EX, mid, EX + 90f, EY + pose.lowerD)
             }
-            drawPath(edge, lash, style = Stroke(width = 4f, cap = StrokeCap.Round))
+            drawPath(p.lowerLash, lash, style = Stroke(width = 4f, cap = StrokeCap.Round))
         }
     }
 }

@@ -72,7 +72,7 @@ fun DirectionsPlannerContent(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            TravelMode.entries.forEach { mode ->
+            TravelMode.routableModes.forEach { mode ->
                 val selected = travelMode == mode
                 OutlinedButton(
                     onClick = { onSetTravelMode(mode) },

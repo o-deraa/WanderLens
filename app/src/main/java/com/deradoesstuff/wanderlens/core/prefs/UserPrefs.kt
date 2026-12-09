@@ -31,6 +31,11 @@ class UserPrefs internal constructor(private val prefs: SharedPreferences) {
             .toSet()
         set(value) = prefs.edit { putStringSet(KEY_INTERESTS, value.map { it.name }.toSet()) }
 
+    fun clearProfile() = prefs.edit {
+        remove(KEY_NAME)
+        remove(KEY_INTERESTS)
+    }
+
     companion object {
         const val DEFAULT_NAME = "Traveler"
         const val MAX_NAME = 24

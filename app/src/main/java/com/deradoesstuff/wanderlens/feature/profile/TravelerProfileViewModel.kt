@@ -64,6 +64,7 @@ class TravelerProfileViewModel(
     journal: JournalRepository,
     quests: QuestRepository,
     private val reset: LocalDataReset,
+    private val onProfileReset: () -> Unit = {},
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(TravelerProfileUiState())
@@ -177,6 +178,7 @@ class TravelerProfileViewModel(
                 // Profile only: the collection is untouched.
                 TravelerProfileUiState.Confirmation.ResetProfile -> {
                     profiles.reset()
+                    onProfileReset()
                     _state.update {
                         it.copy(
                             isEditing = false,
@@ -205,9 +207,19 @@ class TravelerProfileViewModel(
             journal: JournalRepository,
             quests: QuestRepository,
             reset: LocalDataReset,
+            onProfileReset: () -> Unit = {},
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                TravelerProfileViewModel(profiles, places, trips, discoveries, journal, quests, reset)
+                TravelerProfileViewModel(
+                    profiles,
+                    places,
+                    trips,
+                    discoveries,
+                    journal,
+                    quests,
+                    reset,
+                    onProfileReset,
+                )
             }
         }
     }

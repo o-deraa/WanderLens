@@ -110,14 +110,16 @@ def _parse_clock(value: str) -> int:
 #: unit, or one of the idioms below. Guessing "afternoon" as a number of minutes would be
 #: inventing a constraint the user never gave.
 _DURATION_RE = re.compile(
-    r"(?P<value>\d+(?:\.\d+)?)\s*(?P<unit>hours?|hrs?|h|minutes?|mins?|m)\b",
+    r"(?P<value>\d+(?:\.\d+)?)\s*(?P<unit>hours?|hrs?|h|minutes?|mins?|min)\b",
     re.IGNORECASE,
 )
 _UNIT_MINUTES: dict[str, int] = {
     "h": 60, "hr": 60, "hrs": 60, "hour": 60, "hours": 60,
-    "m": 1, "min": 1, "mins": 1, "minute": 1, "minutes": 1,
+    "min": 1, "mins": 1, "minute": 1, "minutes": 1,
 }
 _IDIOM_MINUTES: tuple[tuple[str, int], ...] = (
+    ("an hour and a half", 90),
+    ("one and a half hours", 90),
     ("half an hour", 30),
     ("half hour", 30),
     ("an hour", 60),
@@ -223,7 +225,7 @@ class ItineraryService:
             )
 
         # 2. The plan: title, activity, visit length, and an order over the candidates.
-        plan = await self._plan(request, pinned)
+        plan = await self._plan(request, pinned, available_minutes=available_minutes)
 
         # User-picked destinations keep the user's order unless replacement was approved.
         preserve_order = bool(request.destinations) and not request.allow_replacement
@@ -235,8 +237,11 @@ class ItineraryService:
             return self._empty(request, plan, assumptions, warnings, limitations)
 
         # 3. Real routing, once, for the whole ordered chain.
+        needs_route = (len(stops_input) >= 1 and request.origin is not None) or len(
+            stops_input
+        ) >= 2
         route = await self._route(request, stops_input, mode)
-        if route is None and len(stops_input) > 1:
+        if route is None and needs_route:
             limitations.append(
                 "The route could not be calculated, so travel times are unknown and the "
                 "schedule is a lower bound."
@@ -248,6 +253,9 @@ class ItineraryService:
         stops_input, route, dropped = self._fit_to_budget(
             stops_input, route, plan, available_minutes, request, assumptions
         )
+        needs_route = (len(stops_input) >= 1 and request.origin is not None) or len(
+            stops_input
+        ) >= 2
 
         # 5. Deterministic schedule.
         stops, totals, conflicts = self._schedule(
@@ -256,9 +264,9 @@ class ItineraryService:
 
         # 6. Honest status and grounding.
         status: Literal["ok", "partial", "unroutable"] = "ok"
-        if totals.unroutable_legs or route is None:
+        if totals.unroutable_legs or (route is None and needs_route):
             status = "partial"
-        if route is None and len(stops_input) > 1:
+        if route is None and needs_route:
             status = "unroutable"
 
         grounding: str = "verified"
@@ -268,7 +276,7 @@ class ItineraryService:
             # Places discovered around a default region are real, but the basis for
             # choosing them is not the user's position.
             grounding = "partial"
-        if route is None and len(stops_input) > 1:
+        if route is None and needs_route:
             grounding = "unverified"
 
         if dropped:
@@ -369,7 +377,11 @@ class ItineraryService:
 
     # ------------------------------------------------------------------- plan
     async def _plan(
-        self, request: ItineraryGenerationRequest, destinations: list[DestinationInput]
+        self,
+        request: ItineraryGenerationRequest,
+        destinations: list[DestinationInput],
+        *,
+        available_minutes: int | None = None,
     ) -> _ItineraryPlan:
         if request.recalculate_only:
             # A route refresh costs no provider request: the order, activities and visit
@@ -396,8 +408,11 @@ class ItineraryService:
             constraints.append(f"Wanted activities: {', '.join(request.activities)}")
         if request.preferences:
             constraints.append(f"Preferences: {', '.join(request.preferences)}")
-        if request.available_minutes is not None:
-            constraints.append(f"Available time: {request.available_minutes} minutes")
+        effective_minutes = (
+            available_minutes if available_minutes is not None else request.available_minutes
+        )
+        if effective_minutes is not None:
+            constraints.append(f"Available time: {effective_minutes} minutes")
         if request.departure_time is not None:
             constraints.append(f"Departure time: {request.departure_time}")
         if request.budget_amount is not None:
@@ -621,6 +636,11 @@ class ItineraryService:
                     departure_time=departure,
                     opening_hours=destination.opening_hours,
                     formatted_address=destination.formatted_address,
+                    attribution=(
+                        "© OpenStreetMap contributors"
+                        if destination.origin == "provider"
+                        else ""
+                    ),
                 )
             )
 

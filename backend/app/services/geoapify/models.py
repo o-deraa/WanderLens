@@ -24,8 +24,8 @@ CLIENT_ATTRIBUTION = "Coordinates supplied by the client; not verified by the ma
 class GeoPoint(BaseModel):
     """A WGS-84 coordinate pair."""
 
-    latitude: Annotated[float, Field(ge=-90.0, le=90.0)]
-    longitude: Annotated[float, Field(ge=-180.0, le=180.0)]
+    latitude: Annotated[float, Field(ge=-90.0, le=90.0, allow_inf_nan=False)]
+    longitude: Annotated[float, Field(ge=-180.0, le=180.0, allow_inf_nan=False)]
 
 
 def haversine_meters(a: GeoPoint, b: GeoPoint) -> float:
@@ -71,18 +71,18 @@ class VerifiedPlace(BaseModel):
 
 
 class RouteLegInfo(BaseModel):
-    distance_meters: float
-    duration_seconds: float
+    distance_meters: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+    duration_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)]
 
 
 class RouteInfo(BaseModel):
     """A routed path. ``distance_meters`` is routed, not straight-line."""
 
     mode: TravelMode
-    distance_meters: Annotated[float, Field(ge=0)]
-    duration_seconds: Annotated[float, Field(ge=0)]
+    distance_meters: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+    duration_seconds: Annotated[float, Field(ge=0, allow_inf_nan=False)]
     #: Great-circle sum between consecutive waypoints, for honest comparison.
-    straight_line_distance_meters: Annotated[float, Field(ge=0)]
+    straight_line_distance_meters: Annotated[float, Field(ge=0, allow_inf_nan=False)]
     legs: Annotated[list[RouteLegInfo], Field(max_length=10)] = []
     waypoints: Annotated[list[GeoPoint], Field(min_length=2, max_length=10)]
     geometry_point_count: Annotated[int, Field(ge=0)] = 0

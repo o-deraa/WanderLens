@@ -488,6 +488,88 @@ class TripActiveStateTest {
         assertFalse(vm.trip.value.isStale)
         assertTrue(vm.trip.value.canViewRoute)
     }
+
+    @Test
+    fun `setting origin when ten stops already exist is refused with notice`() = runTest {
+        val vm = viewModel(FakeRepository())
+        (1..ItineraryDraft.MAX_WAYPOINTS).forEach { vm.addToTrip(rec("p$it")) }
+
+        vm.setOrigin(GeoPoint(-7.25, 112.75), "Here")
+
+        assertNull(vm.trip.value.draft.origin)
+        assertEquals(ItineraryDraft.MAX_WAYPOINTS, vm.trip.value.draft.waypointCount)
+        assertTrue(vm.trip.value.notice!!.contains("waypoints"))
+    }
+
+    @Test
+    fun `generateTrip skips GPS auto-origin when ten stops already exist`() = runTest {
+        var sentOrigin: GeoPoint? = GeoPoint(0.0, 0.0)
+        val repo = object : AiRepository by FakeRepository() {
+            override suspend fun itinerary(
+                prompt: String,
+                origin: GeoPoint?,
+                originLabel: String?,
+                destinations: List<ItineraryDestination>,
+                departureTime: String?,
+                availableMinutes: Int?,
+                transport: TravelMode?,
+                allowReplacement: Boolean,
+                recalculateOnly: Boolean,
+            ): AiResult<Itinerary> {
+                sentOrigin = origin
+                return AiResult.Success(planOf("a", "b"))
+            }
+        }
+        val vm = PlannerViewModel(
+            repository = repo,
+            locationSource = { GeoPoint(-7.25, 112.75) },
+        )
+        vm.onShareLocationChange(true)
+        (1..ItineraryDraft.MAX_WAYPOINTS).forEach { vm.addToTrip(rec("p$it")) }
+        vm.onTripPromptChange("full route")
+
+        vm.generateTrip()
+        advanceUntilIdle()
+
+        assertNull(sentOrigin)
+    }
+
+    @Test
+    fun `newTrip rotates trip id without overwriting previously saved trip`() = runTest {
+        val savedTrips = mutableMapOf<String, com.deradoesstuff.wanderlens.domain.model.SavedTrip>()
+        val tripsFlow = kotlinx.coroutines.flow.MutableStateFlow<List<com.deradoesstuff.wanderlens.domain.model.SavedTrip>>(emptyList())
+        val tripRepo = object : com.deradoesstuff.wanderlens.domain.repository.SavedTripRepository {
+            override fun observeTrips() = tripsFlow
+            override suspend fun trip(tripId: String) = savedTrips[tripId]
+            override suspend fun lastActiveTrip() = savedTrips.values.maxByOrNull { it.updatedAtMillis }
+            override suspend fun save(trip: com.deradoesstuff.wanderlens.domain.model.SavedTrip) {
+                savedTrips[trip.tripId] = trip
+                tripsFlow.value = savedTrips.values.toList()
+            }
+            override suspend fun rename(tripId: String, title: String) = Unit
+            override suspend fun delete(tripId: String) {
+                savedTrips.remove(tripId)
+                tripsFlow.value = savedTrips.values.toList()
+            }
+            override suspend fun duplicate(tripId: String) = null
+            override suspend fun markStale(tripId: String, stale: Boolean) = Unit
+        }
+        val vm = PlannerViewModel(
+            repository = FakeRepository(),
+            locationSource = { null },
+            tripRepository = tripRepo,
+        )
+        vm.addToTrip(rec("a"))
+        advanceUntilIdle()
+        val firstTrip = savedTrips.values.single()
+
+        vm.newTrip()
+        vm.addToTrip(rec("b"))
+        advanceUntilIdle()
+
+        assertEquals(2, savedTrips.size)
+        assertEquals(listOf("a"), savedTrips[firstTrip.tripId]?.draft?.placeIds)
+    }
 }
 
 // ------------------------------------------------------------------- fixtures

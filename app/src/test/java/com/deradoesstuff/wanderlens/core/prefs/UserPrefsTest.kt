@@ -45,6 +45,20 @@ class UserPrefsTest {
         assertEquals(setOf(QuestCategory.NATURE), prefs.interests)
     }
 
+    @Test
+    fun `clearProfile resets name and interests while preserving onboarded flag`() {
+        val prefs = UserPrefs(InMemorySharedPreferences())
+        prefs.onboarded = true
+        prefs.displayName = "Sakti"
+        prefs.interests = setOf(QuestCategory.HISTORY, QuestCategory.NATURE)
+
+        prefs.clearProfile()
+
+        assertTrue(prefs.onboarded)
+        assertEquals(UserPrefs.DEFAULT_NAME, prefs.displayName)
+        assertTrue(prefs.interests.isEmpty())
+    }
+
     private class InMemorySharedPreferences : SharedPreferences {
         private val data = mutableMapOf<String, Any?>()
 

@@ -27,11 +27,11 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -41,7 +41,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -196,8 +201,13 @@ private fun SearchControls(
     onCancel: () -> Unit,
     onTransportChange: (TravelMode?) -> Unit,
 ) {
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.padding(vertical = 8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             OutlinedTextField(
                 value = state.query,
                 onValueChange = onQueryChange,
@@ -218,20 +228,24 @@ private fun SearchControls(
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Spacer(Modifier.height(10.dp))
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             item {
-                FilterChip(
+                WanderLensChip(
                     selected = state.filters.transport == null,
                     onClick = { onTransportChange(null) },
-                    label = { Text("Any") },
+                    label = "Any",
                 )
             }
             items(TravelMode.entries) { mode ->
-                FilterChip(
+                WanderLensChip(
                     selected = state.filters.transport == mode,
                     onClick = { onTransportChange(mode) },
-                    label = { Text(mode.label) },
+                    label = mode.label,
                 )
             }
         }
@@ -246,6 +260,20 @@ private fun TripDraftStrip(
     onMove: (String, Int) -> Unit,
     onClear: () -> Unit,
 ) {
+    var confirmClear by remember { mutableStateOf(false) }
+    if (confirmClear) {
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text("Clear stops?") },
+            text = { Text("Remove all stops from this trip draft? Travel settings will be kept.") },
+            confirmButton = {
+                TextButton(onClick = { confirmClear = false; onClear() }) { Text("Clear") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) { Text("Cancel") }
+            },
+        )
+    }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -260,7 +288,7 @@ private fun TripDraftStrip(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (draft.isEmpty.not()) {
-                IconButton(onClick = onClear, modifier = Modifier.size(28.dp)) {
+                IconButton(onClick = { confirmClear = true }, modifier = Modifier.size(28.dp)) {
                     Icon(Icons.Default.Delete, contentDescription = "Clear trip draft")
                 }
             }

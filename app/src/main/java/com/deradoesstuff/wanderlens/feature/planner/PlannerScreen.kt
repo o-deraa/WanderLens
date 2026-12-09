@@ -1,5 +1,6 @@
 package com.deradoesstuff.wanderlens.feature.planner
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,20 +31,22 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import com.deradoesstuff.wanderlens.core.designsystem.LocationSharePill
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutAvatar
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMascot
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
 import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -281,20 +284,20 @@ private fun StatusBar(
         }
         // Mode switcher: chat stays available alongside Smart Explore and the Trip surface.
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
+            WanderLensChip(
                 selected = mode == PlannerMode.CHAT,
                 onClick = { onModeChange(PlannerMode.CHAT) },
-                label = { Text("Ask") },
+                label = "Ask",
             )
-            FilterChip(
+            WanderLensChip(
                 selected = mode == PlannerMode.EXPLORE,
                 onClick = { onModeChange(PlannerMode.EXPLORE) },
-                label = { Text("Discover") },
+                label = "Discover",
             )
-            FilterChip(
+            WanderLensChip(
                 selected = mode == PlannerMode.TRIP,
                 onClick = { onModeChange(PlannerMode.TRIP) },
-                label = { Text("Trip") },
+                label = "Trip",
             )
         }
     }
@@ -648,47 +651,86 @@ private fun InputBar(
     onCancel: () -> Unit,
     onShareLocationChange: (Boolean) -> Unit,
 ) {
-    Surface(tonalElevation = 3.dp) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(
-                    checked = state.shareLocation,
-                    onCheckedChange = onShareLocationChange,
-                    modifier = Modifier.size(width = 40.dp, height = 24.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = if (state.shareLocation) {
-                        "Sharing location with the backend"
-                    } else {
-                        "Share location (off)"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
-                    value = state.input,
-                    onValueChange = onInputChange,
-                    modifier = Modifier.weight(1f),
-                    placeholder = { Text("Ask about places, food or routes") },
-                    maxLines = 4,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { onSend() }),
-                )
-                Spacer(Modifier.width(8.dp))
-                if (state.isSending) {
-                    FilledIconButton(onClick = onCancel) {
-                        Icon(Icons.Default.Close, contentDescription = "Cancel request")
-                    }
-                } else {
-                    FilledIconButton(onClick = onSend, enabled = state.canSend) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send message",
+    Surface(color = MaterialTheme.colorScheme.surface) {
+        Column {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    LocationSharePill(
+                        enabled = state.shareLocation,
+                        onToggle = onShareLocationChange,
+                        activeLabel = "Location on",
+                        inactiveLabel = "Location off",
+                    )
+                    Text(
+                        text = if (state.shareLocation) {
+                            "GPS sent with this request only"
+                        } else {
+                            "Tap to share GPS with this request"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(26.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextField(
+                            value = state.input,
+                            onValueChange = onInputChange,
+                            modifier = Modifier.weight(1f),
+                            placeholder = {
+                                Text(
+                                    "Ask about places, food or routes…",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            maxLines = 4,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { onSend() }),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color.Transparent,
+                                unfocusedContainerColor = Color.Transparent,
+                                disabledContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                disabledIndicatorColor = Color.Transparent,
+                            ),
                         )
+                        if (state.isSending) {
+                            FilledIconButton(
+                                onClick = onCancel,
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Cancel request")
+                            }
+                        } else {
+                            FilledIconButton(
+                                onClick = onSend,
+                                enabled = state.canSend,
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Send message",
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }

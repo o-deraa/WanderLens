@@ -73,6 +73,10 @@ def _assert_supported(node: Any, *, path: str) -> None:
     if isinstance(properties, dict):
         for name, subschema in properties.items():
             _assert_supported(subschema, path=f"{path}.{name}")
+    defs = node.get("$defs")
+    if isinstance(defs, dict):
+        for name, subschema in defs.items():
+            _assert_supported(subschema, path=f"{path}.$defs.{name}")
     if "items" in node:
         _assert_supported(node["items"], path=f"{path}[]")
     additional = node.get("additionalProperties")

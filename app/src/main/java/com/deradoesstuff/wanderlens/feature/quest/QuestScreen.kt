@@ -29,20 +29,21 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import com.deradoesstuff.wanderlens.core.designsystem.LocationSharePill
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutAvatar
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutEmptyState
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMascot
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
-import androidx.compose.material3.FilterChip
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -126,12 +127,15 @@ fun QuestScreen(
         }
 
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 QuestTab.entries.forEach { tab ->
-                    FilterChip(
+                    WanderLensChip(
                         selected = state.tab == tab,
                         onClick = { viewModel.selectTab(tab) },
-                        label = { Text(tab.label) },
+                        label = tab.label,
                     )
                 }
             }
@@ -139,31 +143,37 @@ fun QuestScreen(
 
         if (state.tab != QuestTab.ACHIEVEMENTS) {
             item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     QuestCategory.entries.forEach { category ->
-                        FilterChip(
+                        WanderLensChip(
                             selected = state.categoryFilter == category,
                             onClick = {
                                 viewModel.setCategoryFilter(
                                     if (state.categoryFilter == category) null else category,
                                 )
                             },
-                            label = { Text(category.label) },
+                            label = category.label,
                         )
                     }
                 }
             }
             item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     QuestDifficulty.entries.forEach { difficulty ->
-                        FilterChip(
+                        WanderLensChip(
                             selected = state.difficultyFilter == difficulty,
                             onClick = {
                                 viewModel.setDifficultyFilter(
                                     if (state.difficultyFilter == difficulty) null else difficulty,
                                 )
                             },
-                            label = { Text("${difficulty.label} · ${difficulty.xpReward} XP") },
+                            label = "${difficulty.label} · ${difficulty.xpReward} XP",
                         )
                     }
                 }
@@ -306,36 +316,47 @@ private fun DiscoverCard(state: QuestUiState, viewModel: QuestViewModel) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Discover new quests", style = MaterialTheme.typography.titleMedium)
             Text("Interests (up to 3)", style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 QuestCategory.entries.forEach { category ->
-                    FilterChip(
+                    WanderLensChip(
                         selected = category in state.interests,
                         onClick = { viewModel.toggleInterest(category) },
-                        label = { Text(category.label) },
+                        label = category.label,
                     )
                 }
             }
             Text("Difficulty", style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 QuestDifficulty.entries.forEach { difficulty ->
-                    FilterChip(
+                    WanderLensChip(
                         selected = state.difficulty == difficulty,
                         onClick = { viewModel.setDifficulty(difficulty) },
-                        label = { Text(difficulty.label) },
+                        label = difficulty.label,
                     )
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Use my location", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "Sends coordinates with this request only. Off by default.",
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-                Switch(
-                    checked = state.shareLocation,
-                    onCheckedChange = viewModel::setShareLocation,
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                LocationSharePill(
+                    enabled = state.shareLocation,
+                    onToggle = viewModel::setShareLocation,
+                    activeLabel = "Location on",
+                    inactiveLabel = "Location off",
+                )
+                Text(
+                    "Sends coordinates with this request only. Off by default.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
                 )
             }
             Button(
@@ -490,14 +511,31 @@ private fun QuestDetailDialog(
                     }
                 }
                 item {
+                    var confirmAbandon by remember { mutableStateOf(false) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (quest.status == QuestStatus.AVAILABLE) {
                             Button(onClick = onAccept, enabled = canAccept) { Text("Accept") }
                         }
                         if (quest.status == QuestStatus.ACTIVE) {
-                            OutlinedButton(onClick = onAbandon) { Text("Abandon") }
+                            OutlinedButton(onClick = { confirmAbandon = true }) { Text("Abandon") }
                         }
                         TextButton(onClick = onDismiss) { Text("Close") }
+                    }
+                    if (confirmAbandon) {
+                        AlertDialog(
+                            onDismissRequest = { confirmAbandon = false },
+                            title = { Text("Abandon this quest?") },
+                            text = { Text("Your progress on this quest will be lost and no XP will be awarded.") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    confirmAbandon = false
+                                    onAbandon()
+                                }) { Text("Abandon") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmAbandon = false }) { Text("Keep quest") }
+                            },
+                        )
                     }
                 }
             }
@@ -595,8 +633,14 @@ private fun PhotoEvidenceDialog(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                pending = store.process(uri)
-                if (pending == null) failure = "The image could not be read."
+                val processed = store.process(uri)
+                if (processed == null) {
+                    failure = "The image could not be read."
+                } else {
+                    pending?.let { store.delete(it) }
+                    pending = processed
+                    failure = null
+                }
             }
         }
     }
@@ -610,7 +654,10 @@ private fun PhotoEvidenceDialog(
             .onFailure { failure = "The camera could not start. Use the gallery instead." }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = {
+        pending?.let { store.delete(it) }
+        onDismiss()
+    }) {
         Card {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Photo evidence", style = MaterialTheme.typography.titleMedium)
@@ -669,8 +716,13 @@ private fun PhotoEvidenceDialog(
                                     val processed = camera.capture(raw).fold(
                                         onSuccess = { file ->
                                             withContext(Dispatchers.IO) {
-                                                File.createTempFile("quest_", ".jpg", raw.parentFile)
-                                                    .also { ImageProcessing.process(file, it) }
+                                                val out = File.createTempFile("quest_", ".jpg", raw.parentFile)
+                                                if (ImageProcessing.process(file, out) != null) {
+                                                    out
+                                                } else {
+                                                    out.delete()
+                                                    null
+                                                }
                                             }
                                         },
                                         onFailure = { null },

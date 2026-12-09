@@ -1,5 +1,6 @@
 package com.deradoesstuff.wanderlens.feature.onboarding
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -23,17 +24,21 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +58,13 @@ import com.deradoesstuff.wanderlens.feature.quest.QuestViewModel
 
 private const val STEPS = 3
 
+private val InterestSetSaver: Saver<Set<QuestCategory>, List<String>> = Saver(
+    save = { set -> set.map { it.name } },
+    restore = { names ->
+        names.mapNotNull { name -> QuestCategory.entries.firstOrNull { it.name == name } }.toSet()
+    },
+)
+
 /**
  * First-run flow from Figma: Welcome (photo), Interests, Privacy. It asks for no permission, since
  * location and camera are requested at the moment a feature needs them. Interests are limited to
@@ -63,8 +75,14 @@ fun OnboardingScreen(
     onFinish: (Set<QuestCategory>) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var step by remember { mutableIntStateOf(0) }
-    var interests by remember { mutableStateOf(emptySet<QuestCategory>()) }
+    var step by rememberSaveable { mutableIntStateOf(0) }
+    var interests by rememberSaveable(stateSaver = InterestSetSaver) {
+        mutableStateOf(emptySet<QuestCategory>())
+    }
+
+    BackHandler(enabled = step > 0) {
+        step = (step - 1).coerceAtLeast(0)
+    }
 
     Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         AnimatedContent(
@@ -159,6 +177,10 @@ private fun Welcome(onNext: () -> Unit) {
             Spacer(Modifier.height(4.dp))
             Button(
                 onClick = onNext,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White,
+                    contentColor = Color(0xFF121212),
+                ),
                 modifier = Modifier.fillMaxWidth(),
             ) { Text("Get started") }
             Text(
@@ -187,25 +209,31 @@ private fun InterestsStep(
             .padding(horizontal = 24.dp, vertical = 56.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("What do you like finding?", style = MaterialTheme.typography.displaySmall)
-        Text(
-            "Pick up to 3. Quests start from these. You can change them later in Profile.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            QuestCategory.entries.forEach { c ->
-                FilterChip(
-                    selected = c in selected,
-                    onClick = { onToggle(c) },
-                    label = { Text(c.label) },
-                )
+            Text("What do you like finding?", style = MaterialTheme.typography.displaySmall)
+            Text(
+                "Pick up to 3. Quests start from these. You can change them later in Profile.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                QuestCategory.entries.forEach { c ->
+                    WanderLensChip(
+                        selected = c in selected,
+                        onClick = { onToggle(c) },
+                        label = c.label,
+                    )
+                }
             }
         }
-        Spacer(Modifier.weight(1f))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = onBack) { Text("Back") }
             Button(onClick = onNext, modifier = Modifier.weight(1f)) {
@@ -226,19 +254,26 @@ private fun PrivacyStep(onDone: () -> Unit, onBack: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        ScoutMascot(mood = ScoutMood.Thinking, modifier = Modifier.size(180.dp))
-        Text(
-            "You decide what is shared",
-            style = MaterialTheme.typography.displaySmall,
-            textAlign = TextAlign.Center,
-        )
-        Text(
-            "Location stays off until you switch it on for a feature, and photos are only sent when you tap Analyze. Nothing runs in the background.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.weight(1f))
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            ScoutMascot(mood = ScoutMood.Thinking, modifier = Modifier.size(180.dp))
+            Text(
+                "You decide what is shared",
+                style = MaterialTheme.typography.displaySmall,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                "Location stays off until you switch it on for a feature, and photos are only sent when you tap Analyze. Nothing runs in the background.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(onClick = onBack) { Text("Back") }
             Button(onClick = onDone, modifier = Modifier.weight(1f)) { Text("Start exploring") }

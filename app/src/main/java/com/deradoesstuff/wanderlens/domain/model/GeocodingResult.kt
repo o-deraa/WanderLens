@@ -35,8 +35,8 @@ sealed interface GeocodingError {
 fun GeocodingError.userFacingMessage(): String = when (this) {
     is GeocodingError.MissingApiKey -> "Geoapify API key is missing. Add GEOAPIFY_API_KEY to local.properties."
     is GeocodingError.QuotaExhausted -> "Daily free search quota reached (3,000 credits/day). Try again tomorrow."
-    is GeocodingError.NetworkError -> "Network unavailable: $message"
-    is GeocodingError.ServerError -> "Server error ($code): $message"
+    is GeocodingError.NetworkError -> "Network unavailable. Check your connection and try again."
+    is GeocodingError.ServerError -> "Map search is temporarily unavailable ($code). Try again shortly."
     is GeocodingError.MalformedResponse -> "Unable to parse search response."
-    is GeocodingError.Unknown -> "Search error: $message"
+    is GeocodingError.Unknown -> "Search failed. Please try again."
 }

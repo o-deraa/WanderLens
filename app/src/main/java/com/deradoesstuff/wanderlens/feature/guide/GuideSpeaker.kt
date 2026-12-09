@@ -42,6 +42,9 @@ interface Narrator {
      */
     fun setLanguage(languageTag: String): String?
 
+    /** Register a callback invoked if audio focus is lost while speaking. */
+    fun setOnAudioFocusLost(listener: () -> Unit) {}
+
     /** Stop and release the engine. Irreversible; called on teardown. */
     fun release()
 }
@@ -69,6 +72,11 @@ class GuideSpeaker(context: Context) : Narrator {
     @Volatile private var initError: String? = null
 
     private var focusRequest: AudioFocusRequest? = null
+    @Volatile private var onFocusLost: (() -> Unit)? = null
+
+    override fun setOnAudioFocusLost(listener: () -> Unit) {
+        onFocusLost = listener
+    }
 
     private val lock = Any()
     private var pendingChunks = 0
@@ -178,15 +186,17 @@ class GuideSpeaker(context: Context) : Narrator {
             return initError
         }
         // Prefer an embedded voice, so narration does not require a network download.
-        runCatching {
-            engine.voices
-                ?.firstOrNull { voice ->
-                    (voice.locale.language == locale.language) &&
-                        !voice.isNetworkConnectionRequired &&
-                        !voice.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
-                }
-                ?.let { engine.voice = it }
+        val installedVoices = runCatching { engine.voices }.getOrNull()
+        val offlineVoice = installedVoices?.firstOrNull { voice ->
+            (voice.locale.language == locale.language) &&
+                !voice.isNetworkConnectionRequired &&
+                !voice.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
         }
+        if (!installedVoices.isNullOrEmpty() && offlineVoice == null) {
+            initError = "No offline voice for $languageTag is installed. The written guide still works."
+            return initError
+        }
+        offlineVoice?.let { runCatching { engine.voice = it } }
         initError = null
         return null
     }
@@ -216,6 +226,7 @@ class GuideSpeaker(context: Context) : Narrator {
                 ) {
                     // Losing focus is a user intent: stop talking rather than talk over it.
                     stop()
+                    onFocusLost?.invoke()
                 }
             }
             .build()

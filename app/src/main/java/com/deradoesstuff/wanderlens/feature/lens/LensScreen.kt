@@ -134,6 +134,7 @@ fun LensScreen(
     var cameraBound by remember { mutableStateOf(false) }
     var hasFrontCamera by remember { mutableStateOf(false) }
     var hasFlash by remember { mutableStateOf(false) }
+    var cameraRetryKey by remember { mutableIntStateOf(0) }
 
     val hasPermission = remember(state.cameraGranted) {
         state.cameraGranted || ContextCompat.checkSelfPermission(
@@ -163,9 +164,13 @@ fun LensScreen(
     }
 
     // Bind only while the camera stage is visible and permitted.
-    LaunchedEffect(previewView, hasPermission, lensFacing, state.stage) {
+    LaunchedEffect(previewView, hasPermission, lensFacing, state.stage, cameraRetryKey) {
+        if (!hasPermission || state.stage != LensStage.CAMERA) {
+            cameraController.release()
+            cameraBound = false
+            return@LaunchedEffect
+        }
         val view = previewView ?: return@LaunchedEffect
-        if (!hasPermission || state.stage != LensStage.CAMERA) return@LaunchedEffect
         // Clear the previous fault first: a rebind that succeeds must not leave the stage
         // stuck in its "gallery only" fallback.
         viewModel.clearCameraError()
@@ -197,9 +202,7 @@ fun LensScreen(
                 onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
                 onRetryCamera = {
                     viewModel.clearCameraError()
-                    // Rebinding needs a fresh PreviewView, otherwise the effect's keys do not
-                    // change and it would skip the bind it is meant to repeat.
-                    previewView = null
+                    cameraRetryKey++
                 },
                 onCapture = {
                     scope.launch {
@@ -279,10 +282,10 @@ fun LensScreen(
         }
     }
 
-    // A captured file is handed to the ViewModel as a Uri, which is then processed.
+    // A captured file is handed to the ViewModel as a Uri, which is then processed and deleted.
     LaunchedEffect(pendingCapture) {
-        pendingCapture?.let { (uri, _) ->
-            viewModel.onImageSelected(uri)
+        pendingCapture?.let { (uri, rawFile) ->
+            viewModel.onImageSelected(uri, rawCaptureFile = rawFile)
             pendingCapture = null
         }
     }

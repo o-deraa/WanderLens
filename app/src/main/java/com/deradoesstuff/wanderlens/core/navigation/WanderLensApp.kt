@@ -54,6 +54,7 @@ import com.deradoesstuff.wanderlens.domain.model.GuideDestination
 import com.deradoesstuff.wanderlens.domain.model.GuidePlaceOrigin
 import com.deradoesstuff.wanderlens.domain.model.Place
 import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
+import com.deradoesstuff.wanderlens.domain.model.QuestCategory
 import com.deradoesstuff.wanderlens.domain.model.SavedPlace
 import com.deradoesstuff.wanderlens.domain.model.TravelerProfile
 import com.deradoesstuff.wanderlens.feature.explore.ExploreScreen
@@ -75,8 +76,10 @@ import com.deradoesstuff.wanderlens.feature.quest.QuestScreen
 import com.deradoesstuff.wanderlens.feature.quest.QuestViewModel
 import com.deradoesstuff.wanderlens.feature.trips.TripsScreen
 import com.deradoesstuff.wanderlens.feature.trips.TripsViewModel
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
@@ -163,7 +166,7 @@ fun WanderLensApp() {
                         .let { (it as LocationUpdate.Fix).location.point }
                 }
             },
-            narrator = remember { GuideSpeaker(appContext) },
+            narratorFactory = { GuideSpeaker(appContext) },
         ),
     )
     // First-run onboarding and local preferences. Nothing here leaves the device.
@@ -180,21 +183,43 @@ fun WanderLensApp() {
             ),
             locationFix = {
                 val provider = FusedLocationProviderImpl(appContext)
+                var latest: LocatedFix? = null
                 withTimeoutOrNull(5.seconds) {
                     provider.locationUpdates()
-                        .first { it is LocationUpdate.Fix }
-                        .let { (it as LocationUpdate.Fix).location }
-                        .let { LocatedFix(it.point, it.accuracyMeters, it.timestampMillis) }
-                }
+                        .filterIsInstance<LocationUpdate.Fix>()
+                        .map {
+                            LocatedFix(
+                                it.location.point,
+                                it.location.accuracyMeters,
+                                it.location.timestampMillis,
+                            )
+                        }
+                        .onEach { latest = it }
+                        .first { fix ->
+                            (System.currentTimeMillis() - fix.timestampMillis) <= 60_000L &&
+                                fix.accuracyMeters <= 50f
+                        }
+                } ?: latest
             },
             itineraryStops = { planner.trip.value.draft.places.map { it.displayTitle } },
             initialInterests = prefs.interests,
         ),
     )
 
+    var lastProfileInterests by remember { mutableStateOf<List<QuestCategory>?>(null) }
     LaunchedEffect(travelerProfile.isConfigured, travelerProfile.interests) {
-        if (travelerProfile.isConfigured) {
+        if (!travelerProfile.isConfigured) {
+            lastProfileInterests = null
+            return@LaunchedEffect
+        }
+        val prev = lastProfileInterests
+        lastProfileInterests = travelerProfile.interests
+        val changedInProfile = prev != null && prev != travelerProfile.interests
+        if (travelerProfile.interests.isNotEmpty() &&
+            (changedInProfile || questViewModel.state.value.interests.isEmpty())
+        ) {
             questViewModel.setInterests(travelerProfile.interests)
+            prefs.interests = travelerProfile.interests.toSet()
         }
     }
 
@@ -223,6 +248,7 @@ fun WanderLensApp() {
             journal = journal,
             quests = questRepository,
             reset = localReset,
+            onProfileReset = { prefs.clearProfile() },
         ),
     )
 
@@ -252,7 +278,8 @@ fun WanderLensApp() {
                 questViewModel.setInterests(bounded)
                 if (bounded.isNotEmpty()) {
                     scope.launch {
-                        profileStore.save(travelerProfile.copy(interests = bounded.toList()))
+                        val currentProfile = profileStore.observeProfile().first()
+                        profileStore.save(currentProfile.copy(interests = bounded.toList()))
                     }
                 }
                 onboarded = true
