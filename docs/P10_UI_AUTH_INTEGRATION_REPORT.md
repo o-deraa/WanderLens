@@ -111,11 +111,25 @@ APK: `app/build/outputs/apk/debug/app-debug.apk`
 
 No new test was needed for the merge itself — the three resolved files are exercised by existing suites (`AuthViewModelTest`, `SessionManagerTest`, `WorkspaceIsolationTest`, `QuestViewModelTest` including the teammate's `preferredInterests`/`preferredLanguage` cases), all green.
 
+## Device install (agent-performed)
+
+A physical device (`X8W4RWSSTCQCSWKJ`) was connected and the integrated build was installed and launched:
+
+```
+adb install -r app/build/outputs/apk/debug/app-debug.apk   -> Success
+adb reverse tcp:8000 tcp:8000                              -> UsbFfs tcp:8000 tcp:8000
+backend: uvicorn app.main:app --port 8000                 -> /api/v1/health = 200
+from the device: curl http://127.0.0.1:8000/api/v1/health -> 200
+```
+
+The app process is alive (`pidof com.deradoesstuff.wanderlens` -> 8656) with no new crash-buffer entries after launch. **Screen capture was blocked:** the device was locked on its always-on display and this device denies `INJECT_EVENTS` to `adb shell input` (`java.lang.SecurityException: Injecting input events requires ... INJECT_EVENTS permission`), so the login screen could not be woken, unlocked or photographed from here.
+
 ## Manual verification still required (user)
 
-Not performed by the agent — **no Android device is attached** (`adb` is not on PATH in this shell and no device was reachable), and AGENTS.md assigns physical-device testing to the user.
+Runtime and visual acceptance is not claimed. AGENTS.md assigns physical-device testing to the user.
 
-- Install `app-debug.apk` and confirm rendered Login / Register / Change Password / Account Settings against `References/`.
+- Unlock the phone and confirm the rendered Login / Register / Change Password / Account Settings against `References/`.
+- Keep `adb reverse tcp:8000 tcp:8000` alive (or run the backend) while testing sign-in; the reverse tunnel drops on USB reconnect.
 - Confirm no auth screen briefly exposes another account's cached content on restore or account switch.
 - Confirm keyboard-open layout on a small screen keeps the submit button reachable.
 - Confirm light and dark themes both read correctly.
@@ -125,7 +139,8 @@ Not performed by the agent — **no Android device is attached** (`adb` is not o
 ## Known limitations
 
 - Automated verification covers build, unit tests, lint and backend tests. **Runtime acceptance is not claimed.**
-- Screenshot capture of the redesigned auth screens is pending device availability.
+- Screenshot capture of the redesigned auth screens is still pending: the device refused input injection while locked (see above).
+- The backend run used the checked-in `backend/.env` and serves `/api/v1/health`; AI endpoints additionally need valid `GEMINI_API_KEY` / `GROQ_API_KEY` / `GEOAPIFY_API_KEY` values there.
 - Inherited, unchanged technical debt from both branches is kept as documented (e.g. deferred P3 `selectPlace` current-location crash path; quest state in memory until P9 directory store).
 - Offline revocation cannot be checked; `Authenticated(offline = true)` is deliberate and documented.
 
