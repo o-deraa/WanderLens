@@ -12,6 +12,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,7 +32,10 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import com.deradoesstuff.wanderlens.core.designsystem.ScoutAvatar
+import com.deradoesstuff.wanderlens.core.designsystem.ScoutEmptyState
+import com.deradoesstuff.wanderlens.core.designsystem.ScoutMascot
+import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -173,7 +179,8 @@ fun QuestScreen(
         if (state.isBusy) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.height(20.dp).padding(end = 8.dp))
+                    ScoutAvatar(size = 36.dp, mood = ScoutMood.Thinking, animated = true)
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         if (state.isGenerating) "Generating quests…" else "Checking your photo…",
                         style = MaterialTheme.typography.bodyMedium,
@@ -191,7 +198,14 @@ fun QuestScreen(
             }
         } else {
             state.emptyMessage?.let { message ->
-                item { InfoCard(message) }
+                item {
+                    ScoutEmptyState(
+                        title = "Nothing here yet",
+                        body = message,
+                        mood = ScoutMood.Sleepy,
+                        scoutSize = 120.dp,
+                    )
+                }
             }
             items(state.visibleQuests, key = { it.id }) { quest ->
                 QuestCard(
@@ -707,11 +721,24 @@ private fun FeedbackCard(error: String?, notice: String?, reward: String?, onDis
             },
         ),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            reward?.let { Text(it, fontWeight = FontWeight.Bold) }
-            error?.let { Text(it) }
-            notice?.let { Text(it) }
-            TextButton(onClick = onDismiss) { Text("Dismiss") }
+        Row(
+            Modifier.padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            // Scout jumps for a reward and winces on an error; a plain notice stays text-only.
+            if (reward != null || error != null) {
+                ScoutMascot(
+                    mood = if (error != null) ScoutMood.Oops else ScoutMood.Celebrate,
+                    modifier = Modifier.size(72.dp),
+                )
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                reward?.let { Text(it, fontWeight = FontWeight.Bold) }
+                error?.let { Text(it) }
+                notice?.let { Text(it) }
+                TextButton(onClick = onDismiss) { Text("Dismiss") }
+            }
         }
     }
 }

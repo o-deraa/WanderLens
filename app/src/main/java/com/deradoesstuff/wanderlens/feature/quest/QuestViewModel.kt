@@ -41,9 +41,12 @@ class QuestViewModel(
     private val locationSource: suspend () -> LocatedFix? = { null },
     /** The active trip's stop names, sent as optional context. Never a coordinate source. */
     private val itineraryStops: () -> List<String> = { emptyList() },
+    initialInterests: Collection<QuestCategory> = emptyList(),
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(QuestUiState())
+    private val _state = MutableStateFlow(
+        QuestUiState(interests = initialInterests.distinct().take(MAX_INTERESTS)),
+    )
     val state: StateFlow<QuestUiState> = _state.asStateFlow()
 
     private var generateJob: Job? = null
@@ -78,6 +81,10 @@ class QuestViewModel(
             (state.interests + category).take(MAX_INTERESTS)
         }
         state.copy(interests = next)
+    }
+
+    fun setInterests(categories: Collection<QuestCategory>) = _state.update { state ->
+        state.copy(interests = categories.distinct().take(MAX_INTERESTS))
     }
 
     fun setDifficulty(difficulty: QuestDifficulty) = _state.update { it.copy(difficulty = difficulty) }
@@ -308,6 +315,7 @@ class QuestViewModel(
             aiRepository: AiRepository,
             locationFix: suspend () -> LocatedFix?,
             itineraryStops: () -> List<String> = { emptyList() },
+            initialInterests: Collection<QuestCategory> = emptyList(),
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 QuestViewModel(
@@ -315,6 +323,7 @@ class QuestViewModel(
                     aiRepository = aiRepository,
                     locationSource = locationFix,
                     itineraryStops = itineraryStops,
+                    initialInterests = initialInterests,
                 )
             }
         }

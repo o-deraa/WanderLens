@@ -1,14 +1,14 @@
 package com.deradoesstuff.wanderlens.core.navigation
 
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddCircle
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -18,21 +18,30 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.deradoesstuff.wanderlens.core.designsystem.FeatureScreen
-import com.deradoesstuff.wanderlens.data.location.FusedLocationProviderImpl
+import com.deradoesstuff.wanderlens.BuildConfig
+import com.deradoesstuff.wanderlens.core.designsystem.ScoutEmptyState
+import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensIcons
+import com.deradoesstuff.wanderlens.core.location.LocationUpdate
+import com.deradoesstuff.wanderlens.core.prefs.UserPrefs
 import com.deradoesstuff.wanderlens.data.local.WanderLensDatabase
+import com.deradoesstuff.wanderlens.data.location.FusedLocationProviderImpl
 import com.deradoesstuff.wanderlens.data.profile.PreferenceProfileStore
 import com.deradoesstuff.wanderlens.data.repository.BackendAiRepository
 import com.deradoesstuff.wanderlens.data.repository.RoomDiscoveryRepository
@@ -41,43 +50,36 @@ import com.deradoesstuff.wanderlens.data.repository.RoomLocalDataReset
 import com.deradoesstuff.wanderlens.data.repository.RoomQuestRepository
 import com.deradoesstuff.wanderlens.data.repository.RoomSavedPlaceRepository
 import com.deradoesstuff.wanderlens.data.repository.RoomSavedTripRepository
-import com.deradoesstuff.wanderlens.domain.model.Place
-import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
 import com.deradoesstuff.wanderlens.domain.model.GuideDestination
 import com.deradoesstuff.wanderlens.domain.model.GuidePlaceOrigin
-import com.deradoesstuff.wanderlens.core.location.LocationUpdate
+import com.deradoesstuff.wanderlens.domain.model.Place
+import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
+import com.deradoesstuff.wanderlens.domain.model.SavedPlace
+import com.deradoesstuff.wanderlens.domain.model.TravelerProfile
 import com.deradoesstuff.wanderlens.feature.explore.ExploreScreen
 import com.deradoesstuff.wanderlens.feature.guide.GuideSpeaker
 import com.deradoesstuff.wanderlens.feature.guide.TourGuideScreen
 import com.deradoesstuff.wanderlens.feature.guide.TourGuideViewModel
 import com.deradoesstuff.wanderlens.feature.lens.LensScreen
+import com.deradoesstuff.wanderlens.feature.onboarding.OnboardingScreen
 import com.deradoesstuff.wanderlens.feature.planner.PlannerMode
 import com.deradoesstuff.wanderlens.feature.planner.PlannerScreen
+import com.deradoesstuff.wanderlens.feature.planner.PlannerViewModel
+import com.deradoesstuff.wanderlens.feature.planner.addToTrip
+import com.deradoesstuff.wanderlens.feature.planner.resumeTrip
+import com.deradoesstuff.wanderlens.feature.planner.setMode
+import com.deradoesstuff.wanderlens.feature.profile.TravelerProfileScreen
+import com.deradoesstuff.wanderlens.feature.profile.TravelerProfileViewModel
 import com.deradoesstuff.wanderlens.feature.quest.LocatedFix
 import com.deradoesstuff.wanderlens.feature.quest.QuestScreen
 import com.deradoesstuff.wanderlens.feature.quest.QuestViewModel
 import com.deradoesstuff.wanderlens.feature.trips.TripsScreen
 import com.deradoesstuff.wanderlens.feature.trips.TripsViewModel
-import com.deradoesstuff.wanderlens.feature.planner.resumeTrip
-import com.deradoesstuff.wanderlens.feature.planner.PlannerViewModel
-import com.deradoesstuff.wanderlens.feature.planner.addToTrip
-import com.deradoesstuff.wanderlens.feature.planner.setMode
-import com.deradoesstuff.wanderlens.feature.profile.TravelerProfileScreen
-import com.deradoesstuff.wanderlens.feature.profile.TravelerProfileViewModel
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
-import com.deradoesstuff.wanderlens.BuildConfig
-import com.deradoesstuff.wanderlens.domain.model.SavedPlace
-import com.deradoesstuff.wanderlens.domain.model.TravelerProfile
-import com.deradoesstuff.wanderlens.domain.repository.SavedPlaceRepository
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -164,6 +166,10 @@ fun WanderLensApp() {
             narrator = remember { GuideSpeaker(appContext) },
         ),
     )
+    // First-run onboarding and local preferences. Nothing here leaves the device.
+    val prefs = remember { UserPrefs(appContext) }
+    var onboarded by remember { mutableStateOf(prefs.onboarded) }
+
     // P9.3: quests, XP and achievements now live in Room, so they survive a process restart.
     val questRepository = remember { RoomQuestRepository(database, database.questDao()) }
     val questViewModel: QuestViewModel = viewModel(
@@ -182,8 +188,15 @@ fun WanderLensApp() {
                 }
             },
             itineraryStops = { planner.trip.value.draft.places.map { it.displayTitle } },
+            initialInterests = prefs.interests,
         ),
     )
+
+    LaunchedEffect(travelerProfile.isConfigured, travelerProfile.interests) {
+        if (travelerProfile.isConfigured) {
+            questViewModel.setInterests(travelerProfile.interests)
+        }
+    }
 
     // P9.6: the collection dashboard. It observes the same repositories the other tabs write
     // to, so a save in Explore appears here without a manual refresh.
@@ -230,6 +243,24 @@ fun WanderLensApp() {
     // dropped there and its Profile action moves into the Explore overlay row.
     val showTopBar = selected != Destination.EXPLORE
 
+    if (!onboarded) {
+        OnboardingScreen(
+            onFinish = { picked ->
+                val bounded = picked.take(QuestViewModel.MAX_INTERESTS).toSet()
+                prefs.interests = bounded
+                prefs.onboarded = true
+                questViewModel.setInterests(bounded)
+                if (bounded.isNotEmpty()) {
+                    scope.launch {
+                        profileStore.save(travelerProfile.copy(interests = bounded.toList()))
+                    }
+                }
+                onboarded = true
+            },
+        )
+        return
+    }
+
     Scaffold(
         topBar = {
             if (showTopBar) {
@@ -238,7 +269,7 @@ fun WanderLensApp() {
                     navigationIcon = {
                         if (selected !in Destination.tabs) {
                             IconButton(onClick = { nav.popBackStack() }) {
-                                Icon(Icons.Default.ArrowBack, "Back")
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                             }
                         }
                     },
@@ -268,11 +299,11 @@ fun WanderLensApp() {
                             icon = {
                                 Icon(
                                     imageVector = when (d) {
-                                        Destination.EXPLORE -> Icons.Default.Search
-                                        Destination.PLANNER -> Icons.Default.List
-                                        Destination.LENS -> Icons.Default.AddCircle
-                                        Destination.QUEST -> Icons.Default.Star
-                                        else -> Icons.Default.Favorite
+                                        Destination.EXPLORE -> WanderLensIcons.Explore
+                                        Destination.PLANNER -> WanderLensIcons.Plan
+                                        Destination.LENS -> WanderLensIcons.Lens
+                                        Destination.QUEST -> WanderLensIcons.Quests
+                                        else -> WanderLensIcons.Journal
                                     },
                                     contentDescription = null,
                                 )
@@ -288,6 +319,11 @@ fun WanderLensApp() {
             navController = nav,
             startDestination = Destination.EXPLORE.route,
             modifier = Modifier.padding(padding),
+            // Fade-through with a small rise: screens settle in rather than snap.
+            enterTransition = { fadeIn(tween(260, delayMillis = 60)) + slideInVertically(tween(260)) { it / 28 } },
+            exitTransition = { fadeOut(tween(120)) },
+            popEnterTransition = { fadeIn(tween(260, delayMillis = 60)) + slideInVertically(tween(260)) { it / 28 } },
+            popExitTransition = { fadeOut(tween(120)) },
         ) {
             composable(Destination.EXPLORE.route) {
                 ExploreScreen(
@@ -526,6 +562,7 @@ fun WanderLensApp() {
                             open(Destination.GUIDE)
                         }
                     },
+                    onOpenQuest = { openTab(Destination.QUEST) },
                 )
             }
             composable(Destination.PROFILE.route) {
@@ -548,10 +585,11 @@ fun WanderLensApp() {
                 // active trip; without a destination it stays an explanatory empty state.
                 val request = guideRequest
                 if (request == null) {
-                    FeatureScreen(
-                        "Your local guide",
-                        "P7 · Tour Guide",
-                        "Choose a place in Explore, Lens or your trip to start a guided tour.",
+                    ScoutEmptyState(
+                        title = "Your local guide",
+                        body = "Choose a place in Explore, Lens or your trip to start a guided tour.",
+                        mood = ScoutMood.Idle,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 } else {
                     TourGuideScreen(

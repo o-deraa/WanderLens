@@ -30,7 +30,9 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import com.deradoesstuff.wanderlens.core.designsystem.ScoutAvatar
+import com.deradoesstuff.wanderlens.core.designsystem.ScoutMascot
+import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -348,11 +350,10 @@ private fun EmptyState(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(
-            Icons.Default.Place,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(40.dp),
+        // Scout waves when connected and looks worried when the backend is unreachable.
+        ScoutMascot(
+            mood = if (connection == BackendConnection.OFFLINE) ScoutMood.Oops else ScoutMood.Happy,
+            modifier = Modifier.size(132.dp),
         )
         Spacer(Modifier.height(12.dp))
         Text("Ask about a place", style = MaterialTheme.typography.titleMedium)
@@ -383,7 +384,7 @@ private fun PendingRow() {
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+        ScoutAvatar(size = 32.dp, mood = ScoutMood.Thinking, animated = true)
         Spacer(Modifier.width(8.dp))
         Text(
             "Consulting verified map data…",
@@ -401,25 +402,33 @@ private fun MessageBlock(message: AiMessage) {
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
     ) {
-        Surface(
-            color = if (isUser) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-            shape = RoundedCornerShape(
-                topStart = 16.dp,
-                topEnd = 16.dp,
-                bottomStart = if (isUser) 16.dp else 4.dp,
-                bottomEnd = if (isUser) 4.dp else 16.dp,
-            ),
-            modifier = Modifier.fillMaxWidth(if (isUser) 0.85f else 1f),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = if (isUser) Arrangement.End else Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Top,
         ) {
-            Column(Modifier.padding(12.dp)) {
-                Text(message.text, style = MaterialTheme.typography.bodyMedium)
-                if (!isUser) {
-                    Spacer(Modifier.height(8.dp))
-                    GroundingChip(message.grounding)
+            // Scout speaks for the assistant, as in the Figma chat.
+            if (!isUser) ScoutAvatar(size = 32.dp)
+            Surface(
+                color = if (isUser) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant
+                },
+                shape = RoundedCornerShape(
+                    topStart = 16.dp,
+                    topEnd = 16.dp,
+                    bottomStart = if (isUser) 16.dp else 4.dp,
+                    bottomEnd = if (isUser) 4.dp else 16.dp,
+                ),
+                modifier = if (isUser) Modifier.fillMaxWidth(0.85f) else Modifier.weight(1f),
+            ) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(message.text, style = MaterialTheme.typography.bodyMedium)
+                    if (!isUser) {
+                        Spacer(Modifier.height(8.dp))
+                        GroundingChip(message.grounding)
+                    }
                 }
             }
         }

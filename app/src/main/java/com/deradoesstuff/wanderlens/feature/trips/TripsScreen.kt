@@ -39,6 +39,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.deradoesstuff.wanderlens.core.designsystem.ScoutEmptyState
+import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
 import com.deradoesstuff.wanderlens.domain.model.JournalEntry
 import com.deradoesstuff.wanderlens.domain.model.Quest
 import com.deradoesstuff.wanderlens.domain.model.SavedDiscovery
@@ -111,7 +113,14 @@ fun TripsScreen(
             }
 
             if (state.isEmpty) {
-                item { EmptyCard(state.emptyMessage) }
+                item {
+                    ScoutEmptyState(
+                        title = "Nothing saved yet",
+                        body = state.emptyMessage,
+                        mood = ScoutMood.Sleepy,
+                        scoutSize = 132.dp,
+                    )
+                }
             }
 
             when (state.tab) {
@@ -526,13 +535,6 @@ private fun AdventureSummaryCard(state: TripsUiState) {
                 style = MaterialTheme.typography.labelSmall,
             )
         }
-    }
-}
-
-@Composable
-private fun EmptyCard(message: String) {
-    Card(Modifier.fillMaxWidth()) {
-        Text(message, Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium)
     }
 }
 

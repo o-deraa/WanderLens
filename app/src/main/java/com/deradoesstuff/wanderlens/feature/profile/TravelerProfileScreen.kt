@@ -17,14 +17,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -45,6 +42,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.deradoesstuff.wanderlens.core.designsystem.ScoutMascot
+import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
 import com.deradoesstuff.wanderlens.data.profile.PreferenceProfileStore
 import com.deradoesstuff.wanderlens.domain.model.QuestCategory
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
@@ -108,6 +107,7 @@ fun TravelerProfileScreen(
         item {
             HeaderCard(
                 profile = state.profile,
+                completedQuests = state.stats.completedQuests,
                 avatarFile = remember(state.profile.avatarFileName) {
                     store.avatarFile(state.profile.avatarFileName)
                 },
@@ -215,6 +215,7 @@ fun TravelerProfileScreen(
 @Composable
 private fun HeaderCard(
     profile: TravelerProfile,
+    completedQuests: Int,
     avatarFile: File?,
     onPickAvatar: () -> Unit,
 ) {
@@ -238,10 +239,10 @@ private fun HeaderCard(
                         modifier = Modifier.size(64.dp),
                     )
                 } else {
-                    Icon(
-                        Icons.Default.Person,
-                        contentDescription = null,
-                        modifier = Modifier.padding(16.dp),
+                    ScoutMascot(
+                        mood = if (completedQuests > 0) ScoutMood.Happy else ScoutMood.Idle,
+                        portrait = true,
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }

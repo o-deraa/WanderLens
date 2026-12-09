@@ -452,4 +452,28 @@ class QuestViewModelTest {
         assertTrue(vm.state.value.available.isEmpty())
         assertTrue(vm.state.value.emptyMessage!!.contains("filters"))
     }
+
+    @Test
+    fun `initial and updated interests are bounded and used by generation`() = runTest {
+        val ai = FakeAi()
+        val vm = QuestViewModel(
+            repository = InMemoryQuestRepository(initialQuests = listOf(photoQuest)),
+            aiRepository = ai,
+            initialInterests = QuestCategory.entries,
+        )
+        assertEquals(
+            listOf(QuestCategory.EXPLORATION, QuestCategory.PHOTOGRAPHY, QuestCategory.CULINARY),
+            vm.state.value.interests,
+        )
+
+        vm.setInterests(listOf(QuestCategory.HISTORY, QuestCategory.CULTURE, QuestCategory.NATURE, QuestCategory.CULINARY))
+        assertEquals(
+            listOf(QuestCategory.HISTORY, QuestCategory.CULTURE, QuestCategory.NATURE),
+            vm.state.value.interests,
+        )
+
+        vm.generateQuests()
+        advanceUntilIdle()
+        assertEquals(listOf("history", "culture", "nature"), ai.lastInterests)
+    }
 }
