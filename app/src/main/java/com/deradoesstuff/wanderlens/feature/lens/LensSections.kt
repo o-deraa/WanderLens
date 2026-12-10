@@ -66,19 +66,13 @@ internal fun ModeSelector(
             fontWeight = FontWeight.SemiBold,
         )
         Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LensMode.entries.forEach { mode ->
-                FilterChip(
-                    selected = mode == selected,
-                    onClick = { onSelect(mode) },
-                    label = { Text(mode.label) },
-                    // The chip text alone is not enough for a screen reader.
-                    modifier = Modifier.semantics {
-                        contentDescription = "${mode.label} mode: ${mode.description}"
-                    },
-                )
-            }
-        }
+        // Figma Lens segmented control; the description line below carries each mode's meaning.
+        com.deradoesstuff.wanderlens.core.designsystem.SegmentedTabs(
+            options = LensMode.entries,
+            selected = selected,
+            onSelect = onSelect,
+            label = { it.label },
+        )
         Spacer(Modifier.height(4.dp))
         Text(
             selected.description,

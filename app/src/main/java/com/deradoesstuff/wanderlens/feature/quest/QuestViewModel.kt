@@ -96,7 +96,7 @@ class QuestViewModel(
     fun setShareLocation(enabled: Boolean) = _state.update { it.copy(shareLocation = enabled) }
 
     fun dismissFeedback() =
-        _state.update { it.copy(error = null, notice = null, rewardMessage = null, checkInMessage = null) }
+        _state.update { it.copy(error = null, notice = null, rewardMessage = null, checkInMessage = null, completedQuest = null) }
 
     // --------------------------------------------------------------- generation
     /** Explicit "Discover New Quests". Never called on a location update. */
@@ -303,6 +303,7 @@ class QuestViewModel(
                 // Level is deliberately not read from state here: the profile flow has not
                 // emitted the new total yet, so it would show the pre-reward level.
                 rewardMessage = if (finished) "Quest complete! +${quest.xpReward} XP" else null,
+                completedQuest = if (finished) quest else null,
             )
         }
     }

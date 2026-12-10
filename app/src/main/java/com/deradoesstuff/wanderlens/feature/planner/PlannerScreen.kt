@@ -1,5 +1,7 @@
 package com.deradoesstuff.wanderlens.feature.planner
 
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -380,17 +382,22 @@ private fun EmptyState(
 
 @Composable
 private fun PendingRow() {
+    // Figma frame 14: thinking Scout, status line, shimmering skeleton where the reply will land.
     Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
     ) {
         ScoutAvatar(size = 32.dp, mood = ScoutMood.Thinking, animated = true)
         Spacer(Modifier.width(8.dp))
-        Text(
-            "Consulting verified map data…",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Consulting verified map data…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            com.deradoesstuff.wanderlens.core.designsystem.SkeletonLines(Modifier.fillMaxWidth())
+        }
     }
 }
 
@@ -398,8 +405,17 @@ private fun PendingRow() {
 @Composable
 private fun MessageBlock(message: AiMessage) {
     val isUser = message.role == AiRole.USER
+    // New messages rise and fade in from their own side.
+    val enter = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) { enter.animateTo(1f, androidx.compose.animation.core.tween(280)) }
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                alpha = enter.value
+                translationY = (1f - enter.value) * 24f
+                translationX = (1f - enter.value) * (if (isUser) 24f else -24f)
+            },
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
     ) {
         Row(
@@ -413,14 +429,15 @@ private fun MessageBlock(message: AiMessage) {
                 color = if (isUser) {
                     MaterialTheme.colorScheme.primary
                 } else {
-                    MaterialTheme.colorScheme.surfaceContainer
+                    // Figma: Scout's replies sit on the page, no bubble.
+                    androidx.compose.ui.graphics.Color.Transparent
                 },
                 contentColor = if (isUser) {
                     MaterialTheme.colorScheme.onPrimary
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
-                border = if (isUser) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                border = null,
                 shape = RoundedCornerShape(
                     topStart = 16.dp,
                     topEnd = 16.dp,
@@ -679,7 +696,13 @@ private fun InputBar(
                     value = state.input,
                     onValueChange = onInputChange,
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("Ask about places, food or routes") },
+                    shape = RoundedCornerShape(28.dp),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
+                    ),
+                    placeholder = { Text("Tweak the plan…") },
                     maxLines = 4,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(onSend = { onSend() }),

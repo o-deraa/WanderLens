@@ -494,16 +494,11 @@ private fun CategoryChipsRow(
         items(com.deradoesstuff.wanderlens.domain.model.PlaceCategory.entries.size) { index ->
             val category = com.deradoesstuff.wanderlens.domain.model.PlaceCategory.entries[index]
             val isSelected = selectedCategory == category
-            FilterChip(
+            // Figma map chips: white pills, the selected one solid ink.
+            com.deradoesstuff.wanderlens.core.designsystem.WanderChip(
+                label = category.label,
                 selected = isSelected,
                 onClick = { onSelectCategory(category) },
-                label = { Text(category.label, maxLines = 1) },
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    labelColor = MaterialTheme.colorScheme.onSurface,
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
             )
         }
     }
@@ -521,13 +516,12 @@ private fun SearchBar(
 ) {
     Column(modifier = modifier) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = CircleShape,
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp,
-            shadowElevation = 3.dp,
+            shadowElevation = 6.dp,
         ) {
             Row(
-                modifier = Modifier.heightIn(min = 48.dp).padding(start = 14.dp, end = 6.dp),
+                modifier = Modifier.heightIn(min = 52.dp).padding(start = 18.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -539,8 +533,8 @@ private fun SearchBar(
                 Box(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     if (query.isEmpty()) {
                         Text(
-                            text = "Search places...",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "Where to in Surabaya?",
+                            style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                         )
@@ -1193,24 +1187,34 @@ private fun ExploreDefaultContent(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (selectedPoint == null && selectedPlace == null) {
+            // Figma sheet heading, then the two ways into the day.
+            Text("Where to today?", style = MaterialTheme.typography.headlineSmall)
             Text(
-                text = "Tap anywhere on the map or search to discover places and coordinates.",
-                style = MaterialTheme.typography.bodySmall,
+                text = "Tap the map or search to find a place.",
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onPlanner, modifier = Modifier.weight(1f)) {
-                    Text("AI Planner")
-                }
-                OutlinedButton(onClick = { onGuide(null) }, modifier = Modifier.weight(1f)) {
-                    Text("Tour Guide")
-                }
+                com.deradoesstuff.wanderlens.core.designsystem.PrimaryButton(
+                    text = "Plan my day",
+                    icon = com.deradoesstuff.wanderlens.core.designsystem.WanderLensIcons.Sparkle,
+                    onClick = onPlanner,
+                    modifier = Modifier.weight(1f),
+                )
+                com.deradoesstuff.wanderlens.core.designsystem.SecondaryButton(
+                    text = "Tour guide",
+                    onClick = { onGuide(null) },
+                    modifier = Modifier.weight(1f),
+                )
             }
         } else if (selectedPlace != null) {
             // A selected place is the guide's destination; the guide reads provider data.
-            OutlinedButton(onClick = { onGuide(selectedPlace) }, modifier = Modifier.fillMaxWidth()) {
-                Text("Tour Guide · ${selectedPlace.displayTitle}")
-            }
+            com.deradoesstuff.wanderlens.core.designsystem.PrimaryButton(
+                text = "Tour guide · ${selectedPlace.displayTitle}",
+                icon = com.deradoesstuff.wanderlens.core.designsystem.WanderLensIcons.Sparkle,
+                onClick = { onGuide(selectedPlace) },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
         Text(
             text = headingSummary,

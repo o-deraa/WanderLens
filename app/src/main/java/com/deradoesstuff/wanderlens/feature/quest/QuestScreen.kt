@@ -1,5 +1,45 @@
 package com.deradoesstuff.wanderlens.feature.quest
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Surface
+import androidx.compose.material3.ripple
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import com.deradoesstuff.wanderlens.core.designsystem.PrimaryButton
+import com.deradoesstuff.wanderlens.core.designsystem.SectionLabel
+import com.deradoesstuff.wanderlens.core.designsystem.SegmentedTabs
+import com.deradoesstuff.wanderlens.core.designsystem.WanderChip
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensIcons
+import com.deradoesstuff.wanderlens.core.designsystem.XpBar
+import com.deradoesstuff.wanderlens.core.designsystem.pressScale
+import com.deradoesstuff.wanderlens.domain.model.Achievements
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -117,73 +157,73 @@ fun QuestScreen(
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        item { ProfileCard(state) }
+        item { XpHero(state) }
 
-        if ((state.error != null) || (state.notice != null) || (state.rewardMessage != null)) {
+        if ((state.error != null) || (state.notice != null)) {
             item {
                 FeedbackCard(
                     error = state.error,
                     notice = state.notice,
-                    reward = state.rewardMessage,
+                    reward = null,
                     onDismiss = viewModel::dismissFeedback,
                 )
+                Spacer(Modifier.height(16.dp))
             }
         }
 
         item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuestTab.entries.forEach { tab ->
-                    FilterChip(
-                        selected = state.tab == tab,
-                        onClick = { viewModel.selectTab(tab) },
-                        label = { Text(tab.label) },
-                    )
-                }
-            }
+            SegmentedTabs(
+                options = QuestTab.entries,
+                selected = state.tab,
+                onSelect = viewModel::selectTab,
+                label = { it.label },
+            )
+            Spacer(Modifier.height(12.dp))
         }
 
         if (state.tab != QuestTab.ACHIEVEMENTS) {
             item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     QuestCategory.entries.forEach { category ->
-                        FilterChip(
+                        WanderChip(
+                            label = category.label,
+                            icon = WanderLensIcons.forCategory(category),
                             selected = state.categoryFilter == category,
                             onClick = {
-                                viewModel.setCategoryFilter(
-                                    if (state.categoryFilter == category) null else category,
-                                )
+                                viewModel.setCategoryFilter(if (state.categoryFilter == category) null else category)
                             },
-                            label = { Text(category.label) },
                         )
                     }
-                }
-            }
-            item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     QuestDifficulty.entries.forEach { difficulty ->
-                        FilterChip(
+                        WanderChip(
+                            label = "${difficulty.label} · ${difficulty.xpReward} XP",
                             selected = state.difficultyFilter == difficulty,
                             onClick = {
-                                viewModel.setDifficultyFilter(
-                                    if (state.difficultyFilter == difficulty) null else difficulty,
-                                )
+                                viewModel.setDifficultyFilter(if (state.difficultyFilter == difficulty) null else difficulty)
                             },
-                            label = { Text("${difficulty.label} · ${difficulty.xpReward} XP") },
                         )
                     }
                 }
+                Spacer(Modifier.height(8.dp))
             }
         }
 
         if (state.tab == QuestTab.AVAILABLE) {
             item {
+                Spacer(Modifier.height(8.dp))
                 DiscoverCard(state, viewModel)
             }
             if (state.activeCount == 0 && state.available.isNotEmpty() && !state.isBusy) {
                 item {
+                    Spacer(Modifier.height(12.dp))
                     ScoutTipCard(
                         text = "Accept a quest below to start earning XP — check in on location or snap a photo to finish.",
                         mood = ScoutMood.Happy,
@@ -194,12 +234,13 @@ fun QuestScreen(
 
         if (state.isBusy) {
             item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     ScoutAvatar(size = 36.dp, mood = ScoutMood.Thinking, animated = true)
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         if (state.isGenerating) "Generating quests…" else "Checking your photo…",
                         style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
                     )
                     if (state.isGenerating) {
                         TextButton(onClick = viewModel::cancelGeneration) { Text("Cancel") }
@@ -209,8 +250,11 @@ fun QuestScreen(
         }
 
         if (state.tab == QuestTab.ACHIEVEMENTS) {
-            items(state.profile.unlockedAchievements.size) { index ->
-                AchievementRow(state.profile.unlockedAchievements[index])
+            item {
+                Spacer(Modifier.height(8.dp))
+                SectionLabel("Badges")
+                Spacer(Modifier.height(12.dp))
+                AchievementGrid(state.profile.unlockedAchievements)
             }
         } else {
             state.emptyMessage?.let { message ->
@@ -223,12 +267,24 @@ fun QuestScreen(
                     )
                 }
             }
-            items(state.visibleQuests, key = { it.id }) { quest ->
-                QuestCard(
+            if (state.visibleQuests.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(16.dp))
+                    SectionLabel(
+                        when (state.tab) {
+                            QuestTab.AVAILABLE -> "Near you today"
+                            QuestTab.ACTIVE -> "In progress"
+                            else -> "Done"
+                        },
+                    )
+                }
+            }
+            itemsIndexed(state.visibleQuests, key = { _, quest -> quest.id }) { index, quest ->
+                QuestRow(
                     quest = quest,
-                    canAccept = state.canAccept,
+                    index = index,
                     onOpen = { openQuestId = quest.id },
-
+                    modifier = Modifier.animateItem(),
                 )
             }
         }
@@ -236,6 +292,28 @@ fun QuestScreen(
         // The last check-in/photo result belongs to the quest the user was just acting on.
         state.checkInMessage?.let { message ->
             item { InfoCard(message) }
+        }
+    }
+
+    // Figma frame 10: the reward moment covers the board until dismissed.
+    AnimatedVisibility(
+        visible = state.completedQuest != null,
+        enter = fadeIn(tween(250)) + scaleIn(tween(350, easing = FastOutSlowInEasing), initialScale = 0.92f),
+        exit = fadeOut(tween(200)),
+    ) {
+        val quest = state.completedQuest
+        if (quest != null) {
+            QuestCompleteScreen(
+                quest = quest,
+                level = state.profile.level,
+                onDone = viewModel::dismissFeedback,
+                onViewOnMap = quest.providerDestination?.let { place ->
+                    {
+                        viewModel.dismissFeedback()
+                        onViewOnMap(place)
+                    }
+                },
+            )
         }
     }
 
@@ -282,118 +360,114 @@ fun QuestScreen(
     }
 }
 
-// ------------------------------------------------------------------------------- profile
+// ------------------------------------------------------------------------------- XP hero
 
+/** Figma frame 09 header: level caption, big XP figure counting up, thin bar, next-level line. */
 @Composable
-private fun ProfileCard(state: QuestUiState) {
+private fun XpHero(state: QuestUiState) {
     val profile = state.profile
-    val animatedProgress by animateFloatAsState(
-        targetValue = profile.levelProgressFraction,
-        animationSpec = tween(700, easing = FastOutSlowInEasing),
-        label = "quest-xp-progress",
+    val shownXp by animateIntAsState(
+        targetValue = profile.totalXp,
+        animationSpec = tween(900, easing = FastOutSlowInEasing),
+        label = "xp-count",
     )
-    OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Adventure Mode", style = MaterialTheme.typography.titleLarge)
+    Column(Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
+        SectionLabel("Level ${profile.level} · ${profile.unlockedAchievements.count { it.isUnlocked }} badges")
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "%,d XP".format(shownXp),
+            style = MaterialTheme.typography.displayMedium.merge(TextStyle(fontFeatureSettings = "tnum")),
+        )
+        Spacer(Modifier.height(8.dp))
+        XpBar(profile.levelProgressFraction, Modifier.fillMaxWidth())
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Icon(WanderLensIcons.Flame, contentDescription = null, modifier = Modifier.size(14.dp))
+                Text(
+                    "${state.activeCount} active",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Text(
-                "Level ${profile.level} · ${profile.totalXp} XP",
-                style = MaterialTheme.typography.titleMedium.merge(TextStyle(fontFeatureSettings = "tnum")),
-            )
-            LinearProgressIndicator(
-                progress = { animatedProgress },
-                modifier = Modifier.fillMaxWidth().height(8.dp),
-                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                strokeCap = StrokeCap.Round,
-            )
-            Text(
-                "${profile.xpInCurrentLevel} / ${profile.xpForNextLevel} XP to level ${profile.level + 1}",
-                style = MaterialTheme.typography.bodySmall.merge(TextStyle(fontFeatureSettings = "tnum")),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Text(
-                "${state.activeCount} active · ${profile.questsCompletedCount} completed · " +
-                    "${profile.unlockedAchievements.count { it.isUnlocked }} achievements",
-                style = MaterialTheme.typography.bodySmall.merge(TextStyle(fontFeatureSettings = "tnum")),
-            )
-            Text(
-                "Local rewards only. Nothing here is a verified or competitive score.",
-                style = MaterialTheme.typography.labelSmall,
+                "${profile.xpForNextLevel - profile.xpInCurrentLevel} XP to level ${profile.level + 1}",
+                style = MaterialTheme.typography.labelMedium.merge(TextStyle(fontFeatureSettings = "tnum")),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Local rewards only — not a verified or competitive score.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DiscoverCard(state: QuestUiState, viewModel: QuestViewModel) {
-    OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
+    Surface(
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth().animateContentSize(),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Discover new quests", style = MaterialTheme.typography.titleMedium)
-            Text("Interests (up to 3)", style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Find new quests", style = MaterialTheme.typography.titleMedium)
+            SectionLabel("Interests (up to ${QuestViewModel.MAX_INTERESTS})")
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 QuestCategory.entries.forEach { category ->
-                    FilterChip(
+                    WanderChip(
+                        label = category.label,
+                        icon = WanderLensIcons.forCategory(category),
                         selected = category in state.interests,
                         onClick = { viewModel.toggleInterest(category) },
-                        label = { Text(category.label) },
                     )
                 }
             }
-            Text("Difficulty", style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuestDifficulty.entries.forEach { difficulty ->
-                    FilterChip(
-                        selected = state.difficulty == difficulty,
-                        onClick = { viewModel.setDifficulty(difficulty) },
-                        label = { Text(difficulty.label) },
-                    )
-                }
-            }
+            SectionLabel("Difficulty")
+            SegmentedTabs(
+                options = QuestDifficulty.entries,
+                selected = state.difficulty,
+                onSelect = viewModel::setDifficulty,
+                label = { it.label },
+            )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Use my location", style = MaterialTheme.typography.bodyMedium)
                     Text(
                         "Sends coordinates with this request only. Off by default.",
                         style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(
-                    checked = state.shareLocation,
-                    onCheckedChange = viewModel::setShareLocation,
-                )
+                Switch(checked = state.shareLocation, onCheckedChange = viewModel::setShareLocation)
             }
-            Button(
+            PrimaryButton(
+                text = "Discover quests",
+                icon = WanderLensIcons.Sparkle,
                 onClick = viewModel::generateQuests,
                 enabled = !state.isGenerating,
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = null)
-                Text("  Discover New Quests")
-            }
+            )
             if (state.activeCount >= QuestUiState.MAX_ACTIVE_QUESTS) {
                 Text(
-                    "You have ${QuestUiState.MAX_ACTIVE_QUESTS} active quests. Complete or " +
-                        "abandon one before accepting another.",
+                    "You have ${QuestUiState.MAX_ACTIVE_QUESTS} active quests. Complete or abandon one before accepting another.",
                     style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             state.disclosures.forEach { line ->
-                Text("• $line", style = MaterialTheme.typography.labelSmall)
+                Text(
+                    "• $line",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -401,35 +475,201 @@ private fun DiscoverCard(state: QuestUiState, viewModel: QuestViewModel) {
 
 // ---------------------------------------------------------------------------------- quests
 
+/** Figma quest row: tile, title, one-line description, +XP, objective progress bar. */
 @Composable
-private fun QuestCard(quest: Quest, canAccept: Boolean, onOpen: () -> Unit) {
-    OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(quest.title, style = MaterialTheme.typography.titleMedium)
-            Text(quest.description, style = MaterialTheme.typography.bodySmall)
-            Text(
-                "${quest.category.label} · ${quest.difficulty.label} · ${quest.xpReward} XP · " +
-                    "about ${quest.estimatedMinutes} min",
-                style = MaterialTheme.typography.labelSmall,
-            )
-            Text(
-                "Objectives: ${quest.completedObjectivesCount}/${quest.objectives.size}",
-                style = MaterialTheme.typography.labelSmall,
-            )
-            quest.providerDestination?.let { place ->
-                Text("At ${place.displayTitle}", style = MaterialTheme.typography.labelSmall)
+private fun QuestRow(quest: Quest, index: Int, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(50L * index.coerceAtMost(8))
+        shown = true
+    }
+    val alpha by animateFloatAsState(if (shown) 1f else 0f, tween(260), label = "row-alpha")
+    val shift by animateFloatAsState(if (shown) 0f else 24f, tween(260, easing = FastOutSlowInEasing), label = "row-shift")
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                this.alpha = alpha
+                translationY = shift
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onOpen) { Text("Details") }
-                if (quest.status == QuestStatus.AVAILABLE) {
-                    Button(onClick = onOpen, enabled = canAccept) { Text("Accept") }
+            .pressScale(interaction, 0.98f)
+            .clickable(interactionSource = interaction, indication = ripple(), onClick = onOpen),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(vertical = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                Modifier
+                    .size(60.dp)
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(WanderLensIcons.forCategory(quest.category), contentDescription = null, modifier = Modifier.size(26.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        quest.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "+${quest.xpReward} XP",
+                        style = MaterialTheme.typography.labelMedium.merge(TextStyle(fontFeatureSettings = "tnum")),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    quest.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val total = quest.objectives.size.coerceAtLeast(1)
+                    XpBar(
+                        progress = quest.completedObjectivesCount / total.toFloat(),
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        "${quest.completedObjectivesCount}/${quest.objectives.size}",
+                        style = MaterialTheme.typography.labelMedium.merge(TextStyle(fontFeatureSettings = "tnum")),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "${quest.category.label} · ${quest.difficulty.label} · about ${quest.estimatedMinutes} min" +
+                        (quest.providerDestination?.let { " · ${it.displayTitle}" } ?: ""),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
+
+/** Badges as round stamps: unlocked are solid ink with a glyph, locked are dashed with a lock. */
+@Composable
+private fun AchievementGrid(achievements: List<Achievement>) {
+    val byId = achievements.associateBy { it.id }
+    val all = Achievements.ALL.map { byId[it.id] ?: it }
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        all.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth()) {
+                row.forEach { a ->
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Stamp(
+                            unlocked = a.isUnlocked,
+                            icon = a.category?.let { WanderLensIcons.forCategory(it) } ?: WanderLensIcons.Quests,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(a.title, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+                        Text(
+                            a.description,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Stamp(unlocked: Boolean, icon: ImageVector) {
+    val outline = MaterialTheme.colorScheme.outline
+    if (unlocked) {
+        Box(
+            Modifier
+                .size(64.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = "Unlocked", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(26.dp))
+        }
+    } else {
+        Box(
+            Modifier
+                .size(64.dp)
+                .drawBehind {
+                    drawCircle(
+                        outline,
+                        style = Stroke(width = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))),
+                    )
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(WanderLensIcons.Lock, contentDescription = "Locked", tint = outline, modifier = Modifier.size(20.dp))
+        }
+    }
+}
+
+/**
+ * Figma frame 10, "Quest complete". The Figma hero is a photo; quests carry no photo, so Scout
+ * celebrates in that space instead. Every figure is the quest's own: XP from difficulty,
+ * objectives completed, the current level.
+ */
+@Composable
+private fun QuestCompleteScreen(
+    quest: Quest,
+    level: Int,
+    onDone: () -> Unit,
+    onViewOnMap: (() -> Unit)?,
+) {
+    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(MaterialTheme.shapes.extraLarge)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                contentAlignment = Alignment.Center,
+            ) {
+                Confetti(Modifier.fillMaxSize())
+                ScoutMascot(mood = ScoutMood.Celebrate, modifier = Modifier.size(220.dp))
+            }
+            Spacer(Modifier.height(24.dp))
+            Text("${quest.title}, done", style = MaterialTheme.typography.headlineLarge)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                quest.description,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 3,
+            )
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+                CompleteStat("+${quest.xpReward}", "XP")
+                CompleteStat("${quest.completedObjectivesCount}/${quest.objectives.size}", "objectives")
+                CompleteStat("$level", "level")
+            }
+            Spacer(Modifier.height(24.dp))
+            PrimaryButton(text = "Back to quests", icon = WanderLensIcons.Quests, onClick = onDone, modifier = Modifier.fillMaxWidth())
+            if (onViewOnMap != null) {
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = onViewOnMap, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Text("See it on the map")
                 }
             }
         }
@@ -437,30 +677,32 @@ private fun QuestCard(quest: Quest, canAccept: Boolean, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun AchievementRow(achievement: Achievement) {
-    OutlinedCard(
-        Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.outlinedCardColors(
-            containerColor = if (achievement.isUnlocked) {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            } else {
-                MaterialTheme.colorScheme.surfaceContainer
-            },
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                if (achievement.isUnlocked) Icons.Default.Star else Icons.Default.Warning,
-                contentDescription = null,
-            )
-            Column(Modifier.padding(start = 12.dp)) {
-                Text(achievement.title, style = MaterialTheme.typography.titleSmall)
-                Text(achievement.description, style = MaterialTheme.typography.bodySmall)
-                Text(
-                    if (achievement.isUnlocked) "Unlocked" else "Locked",
-                    style = MaterialTheme.typography.labelSmall,
+private fun CompleteStat(value: String, label: String) {
+    Column {
+        Text(value, style = MaterialTheme.typography.headlineSmall.merge(TextStyle(fontFeatureSettings = "tnum")))
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Ink-and-red paper bits falling once behind Scout. Deterministic, so it never flickers. */
+@Composable
+private fun Confetti(modifier: Modifier) {
+    val fall = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { fall.animateTo(1f, tween(2600, easing = LinearOutSlowInEasing)) }
+    val ink = MaterialTheme.colorScheme.onSurface
+    val red = Color(0xFFD8402B)
+    Canvas(modifier) {
+        val t = fall.value
+        repeat(36) { i ->
+            val seed = (i * 7919) % 1000 / 1000f
+            val x = size.width * ((i * 0.618f) % 1f)
+            val y = -40f + (size.height + 80f) * t * (0.55f + seed * 0.6f)
+            val angle = 360f * t * (if (i % 2 == 0) 1.5f else -1.2f) + seed * 180f
+            rotate(angle, Offset(x, y)) {
+                drawRect(
+                    color = (if (i % 3 == 0) red else ink).copy(alpha = (1f - t * 0.6f).coerceIn(0f, 1f)),
+                    topLeft = Offset(x - 5f, y - 3f),
+                    size = Size(10f + seed * 8f, 6f),
                 )
             }
         }

@@ -62,7 +62,7 @@ fun ScoutEmptyState(
                 Spacer(Modifier.height(16.dp))
                 Text(
                     title,
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineSmall,
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(8.dp))
@@ -74,13 +74,7 @@ fun ScoutEmptyState(
                 )
                 if (actionLabel != null && onAction != null) {
                     Spacer(Modifier.height(20.dp))
-                    Button(
-                        onClick = onAction,
-                        shape = MaterialTheme.shapes.medium,
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
-                    ) {
-                        Text(actionLabel, style = MaterialTheme.typography.labelLarge)
-                    }
+                    PrimaryButton(text = actionLabel, onClick = onAction, modifier = Modifier.fillMaxWidth())
                 }
                 if (secondaryLabel != null && onSecondary != null) {
                     TextButton(onClick = onSecondary) { Text(secondaryLabel) }

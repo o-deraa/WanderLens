@@ -1,5 +1,7 @@
 package com.deradoesstuff.wanderlens.feature.trips
 
+import androidx.compose.foundation.horizontalScroll
+import com.deradoesstuff.wanderlens.core.designsystem.WanderChip
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -27,7 +29,6 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -92,22 +93,32 @@ fun TripsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item {
+                // Figma search pill: no label box, rounded, filled.
                 OutlinedTextField(
                     value = state.query,
                     onValueChange = viewModel::setQuery,
-                    label = { Text("Search your collection") },
+                    placeholder = { Text("Search your journal") },
                     singleLine = true,
+                    shape = androidx.compose.foundation.shape.CircleShape,
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
 
             item {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     CollectionTab.entries.forEach { tab ->
-                        FilterChip(
+                        WanderChip(
+                            label = tab.label,
                             selected = state.tab == tab,
                             onClick = { viewModel.selectTab(tab) },
-                            label = { Text(tab.label) },
                         )
                     }
                 }
@@ -126,7 +137,8 @@ fun TripsScreen(
             if (state.isEmpty) {
                 item {
                     ScoutEmptyState(
-                        title = "Nothing saved yet",
+                        // Figma frame 16 wording.
+                        title = if (state.query.isBlank()) "Your journal is waiting" else "Nothing matches",
                         body = state.emptyMessage,
                         mood = ScoutMood.Sleepy,
                         scoutSize = 132.dp,

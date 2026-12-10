@@ -13,7 +13,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.deradoesstuff.wanderlens.core.designsystem.InitialsAvatar
+import com.deradoesstuff.wanderlens.core.designsystem.ScreenHeader
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -403,6 +407,8 @@ private fun WanderLensWorkspace(
 
     if (!onboarded) {
         OnboardingScreen(
+            // Guests can jump to sign-in; a signed-in account has nothing to switch to.
+            onSignIn = if (account == null) onChangePassword else null,
             onFinish = { picked ->
                 val bounded = picked.take(QuestViewModel.MAX_INTERESTS).toSet()
                 prefs.interests = bounded
@@ -422,29 +428,33 @@ private fun WanderLensWorkspace(
     Scaffold(
         topBar = {
             if (showTopBar) {
-                Column {
-                    TopAppBar(
-                        title = { Text(selected.label) },
-                        colors = TopAppBarDefaults.topAppBarColors(
+                if (selected in Destination.tabs) {
+                    // Figma: large left title, avatar on the right opens Profile. No divider.
+                    ScreenHeader(
+                        title = selected.label,
+                        modifier = Modifier.statusBarsPadding(),
+                    ) {
+                        InitialsAvatar(
+                            name = travelerProfile.displayName.ifBlank { account?.email ?: "Traveler" },
+                            size = 40.dp,
+                            onClick = { open(Destination.PROFILE) },
+                            modifier = Modifier.padding(end = 12.dp),
+                        )
+                    }
+                } else {
+                    // Figma Profile: back arrow, centred title.
+                    CenterAlignedTopAppBar(
+                        title = { Text(selected.label, style = MaterialTheme.typography.titleLarge) },
+                        colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
                             containerColor = MaterialTheme.colorScheme.surface,
-                            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            scrolledContainerColor = MaterialTheme.colorScheme.surface,
                         ),
                         navigationIcon = {
-                            if (selected !in Destination.tabs) {
-                                IconButton(onClick = { nav.popBackStack() }) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                                }
-                            }
-                        },
-                        actions = {
-                            if (selected in Destination.tabs) {
-                                IconButton(onClick = { open(Destination.PROFILE) }) {
-                                    Icon(Icons.Default.Person, "Profile")
-                                }
+                            IconButton(onClick = { nav.popBackStack() }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                             }
                         },
                     )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
         },
@@ -456,10 +466,11 @@ private fun WanderLensWorkspace(
                         containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 0.dp,
                     ) {
+                        // Figma nav bar: no indicator pill; selected is ink, the rest grey.
                         val itemColors = NavigationBarItemDefaults.colors(
                             selectedIconColor = MaterialTheme.colorScheme.primary,
                             selectedTextColor = MaterialTheme.colorScheme.primary,
-                            indicatorColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            indicatorColor = androidx.compose.ui.graphics.Color.Transparent,
                             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -499,7 +510,12 @@ private fun WanderLensWorkspace(
                                         },
                                     )
                                 },
-                                label = { Text(d.label) },
+                                label = {
+                                    Text(
+                                        d.label,
+                                        style = if (isSelected) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),
+                                    )
+                                },
                             )
                         }
                     }

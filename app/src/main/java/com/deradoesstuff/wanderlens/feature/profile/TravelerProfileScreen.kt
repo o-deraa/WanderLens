@@ -1,5 +1,11 @@
 package com.deradoesstuff.wanderlens.feature.profile
 
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.foundation.layout.Spacer
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -273,16 +279,18 @@ private fun HeaderCard(
     avatarFile: File?,
     onPickAvatar: () -> Unit,
 ) {
+    // Figma frame 12: centred avatar, name, one detail line.
     ProfileCard {
-        Row(
-            Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 24.dp, horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.size(68.dp),
+                modifier = Modifier.size(88.dp),
+                onClick = onPickAvatar,
             ) {
                 if (avatarFile != null) {
                     Image(
@@ -301,24 +309,24 @@ private fun HeaderCard(
                     )
                 }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(profile.displayTitle, style = MaterialTheme.typography.titleLarge)
-                if (profile.bio.isNotBlank()) {
-                    Text(
-                        profile.bio,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+            Spacer(Modifier.height(6.dp))
+            Text(profile.displayTitle, style = MaterialTheme.typography.headlineSmall)
+            if (profile.bio.isNotBlank()) {
                 Text(
-                    "${profile.language} · ${profile.transport.label}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    profile.bio,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
+            Text(
+                "${profile.language} · ${profile.transport.label}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             TextButton(onClick = onPickAvatar) {
-                Text(if (avatarFile == null) "Photo" else "Change")
+                Text(if (avatarFile == null) "Add photo" else "Change photo")
             }
         }
     }
@@ -397,13 +405,18 @@ private fun StatsCard(state: TravelerProfileUiState) {
     ProfileCard {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Your travel record", style = MaterialTheme.typography.titleMedium)
-            StatRow("Saved trips", stats.savedTrips)
-            StatRow("Saved places", stats.savedPlaces)
-            StatRow("Discoveries", stats.discoveries)
-            StatRow("Journal entries", stats.journalEntries)
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            StatRow("Active quests", stats.activeQuests)
-            StatRow("Completed quests", stats.completedQuests)
+            // Figma stat tiles; every figure is derived from the repositories.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StatRow("Trips", stats.savedTrips, Modifier.weight(1f))
+                StatRow("Places", stats.savedPlaces, Modifier.weight(1f))
+                StatRow("Quests", stats.completedQuests, Modifier.weight(1f))
+                StatRow("Journal", stats.journalEntries, Modifier.weight(1f))
+            }
+            Text(
+                "${stats.discoveries} discoveries · ${stats.activeQuests} active quests",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text(
                 "Level ${stats.level} · ${stats.totalXp} XP",
                 style = MaterialTheme.typography.titleSmall.merge(TextStyle(fontFeatureSettings = "tnum")),
@@ -495,12 +508,44 @@ private fun AccountCard(
 }
 
 @Composable
-private fun StatRow(label: String, value: Int) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
+private fun StatRow(label: String, value: Int, modifier: Modifier = Modifier) {
+    // Tile: big count that ticks up, small label.
+    val shown by androidx.compose.animation.core.animateIntAsState(value, tween(700), label = "stat-$label")
+    Column(
+        modifier
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Text(
-            "$value",
-            style = MaterialTheme.typography.bodyMedium.merge(TextStyle(fontFeatureSettings = "tnum")),
+            "$shown",
+            style = MaterialTheme.typography.titleLarge.merge(TextStyle(fontFeatureSettings = "tnum")),
+        )
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Figma settings row: label, optional detail, chevron. */
+@Composable
+private fun SettingsRow(label: String, onClick: () -> Unit, destructive: Boolean = false) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -515,34 +560,14 @@ private fun ActionCard(
     onClearCollection: () -> Unit,
 ) {
     ProfileCard {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = onOpenAchievements,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) {
-                Text("Achievements", style = MaterialTheme.typography.labelLarge)
-            }
-            Button(
-                onClick = onOpenCollection,
-                shape = MaterialTheme.shapes.medium,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) {
-                Text("My collection", style = MaterialTheme.typography.labelLarge)
-            }
-            OutlinedButton(onClick = onOpenPrivacy, modifier = Modifier.fillMaxWidth()) {
-                Text("Privacy")
-            }
-            OutlinedButton(onClick = onOpenAbout, modifier = Modifier.fillMaxWidth()) {
-                Text("About WanderLens")
-            }
-            HorizontalDivider()
-            OutlinedButton(onClick = onResetProfile, modifier = Modifier.fillMaxWidth()) {
-                Text("Reset profile")
-            }
-            OutlinedButton(onClick = onClearCollection, modifier = Modifier.fillMaxWidth()) {
-                Text("Clear local travel data")
-            }
+        Column {
+            val divider = @Composable { HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant) }
+            SettingsRow("Achievements", onOpenAchievements); divider()
+            SettingsRow("My collection", onOpenCollection); divider()
+            SettingsRow("Privacy & data", onOpenPrivacy); divider()
+            SettingsRow("About WanderLens", onOpenAbout); divider()
+            SettingsRow("Reset profile", onResetProfile, destructive = true); divider()
+            SettingsRow("Clear local travel data", onClearCollection, destructive = true)
         }
     }
 }

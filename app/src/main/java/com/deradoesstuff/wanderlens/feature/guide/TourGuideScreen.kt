@@ -1,5 +1,15 @@
 package com.deradoesstuff.wanderlens.feature.guide
 
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.shape.CircleShape
+import com.deradoesstuff.wanderlens.core.designsystem.PrimaryButton
+import com.deradoesstuff.wanderlens.core.designsystem.SegmentedTabs
+import com.deradoesstuff.wanderlens.core.designsystem.WanderChip
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensIcons
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -198,11 +208,26 @@ private fun GuideHeader(
 @Composable
 private fun DestinationCard(state: TourGuideUiState) {
     val destination = state.destination
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    // Figma frame 05: provider tags, large title, then the facts line. No card chrome.
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (destination.categories.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    destination.categories.take(3).forEach { tag ->
+                        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+                            Text(
+                                tag.substringAfterLast('.').replace('_', ' ').replaceFirstChar { it.uppercase() },
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+            }
             Text(
                 text = destination.name.ifBlank { "This place" },
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.headlineMedium,
             )
             if (destination.formattedAddress.isNotBlank()) {
                 Text(
@@ -257,15 +282,12 @@ private fun ControlsCard(state: TourGuideUiState, viewModel: TourGuideViewModel)
             }
 
             Text("Depth", style = MaterialTheme.typography.bodyMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GuideDepth.entries.forEach { depth ->
-                    FilterChip(
-                        selected = state.depth == depth,
-                        onClick = { viewModel.setDepth(depth) },
-                        label = { Text(depth.label) },
-                    )
-                }
-            }
+            SegmentedTabs(
+                options = GuideDepth.entries,
+                selected = state.depth,
+                onSelect = viewModel::setDepth,
+                label = { it.label },
+            )
 
             Text("Interests", style = MaterialTheme.typography.bodyMedium)
             // A plain Row cannot wrap, so the last chip was squeezed to zero width and its
@@ -275,10 +297,10 @@ private fun ControlsCard(state: TourGuideUiState, viewModel: TourGuideViewModel)
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 GuideInterest.entries.forEach { interest ->
-                    FilterChip(
+                    WanderChip(
+                        label = interest.label,
                         selected = interest in state.interests,
                         onClick = { viewModel.toggleInterest(interest) },
-                        label = { Text(interest.label) },
                     )
                 }
             }
@@ -298,17 +320,13 @@ private fun ControlsCard(state: TourGuideUiState, viewModel: TourGuideViewModel)
                 )
             }
 
-            Button(
+            PrimaryButton(
+                text = if (state.hasGuide) "Regenerate guide" else "Generate guide",
+                icon = WanderLensIcons.Sparkle,
                 onClick = viewModel::generate,
                 enabled = state.canGenerate,
                 modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                Text(
-                    text = if (state.hasGuide) "Regenerate guide" else "Generate guide",
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            }
+            )
             Text(
                 text = "Your destination and request are sent to the WanderLens backend, which " +
                     "uses Google or Groq to write the guide.",
@@ -321,45 +339,89 @@ private fun ControlsCard(state: TourGuideUiState, viewModel: TourGuideViewModel)
 
 @Composable
 private fun AudioBar(state: TourGuideUiState, viewModel: TourGuideViewModel) {
-    Card(
+    // Figma "The story" card: ink surface, big round play button, waveform that moves while speaking.
+    val playing = state.narrationStatus == NarrationStatus.PLAYING
+    Surface(
         Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Listen", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                IconButton(onClick = viewModel::previousSection) {
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous section")
-                }
-                val playing = state.narrationStatus == NarrationStatus.PLAYING
-                IconButton(
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Surface(
                     onClick = { if (playing) viewModel.pause() else viewModel.play() },
                     enabled = state.canNarrate,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(52.dp),
                 ) {
-                    Icon(
-                        if (playing) Icons.Default.Close else Icons.Default.PlayArrow,
-                        contentDescription = if (playing) "Pause" else "Play",
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            if (playing) Icons.Default.Close else Icons.Default.PlayArrow,
+                            contentDescription = if (playing) "Pause" else "Play",
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("The story", style = MaterialTheme.typography.titleMedium)
+                    Waveform(playing, Modifier.fillMaxWidth().height(24.dp))
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = viewModel::previousSection) {
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous section")
                 }
                 IconButton(onClick = viewModel::nextSection) {
                     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next section")
                 }
-                IconButton(onClick = { viewModel.setSpeed(if (state.narrationSpeed >= 1.2f) 1.0f else state.narrationSpeed + 0.25f) }) {
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = { viewModel.setSpeed(if (state.narrationSpeed >= 1.2f) 1.0f else state.narrationSpeed + 0.25f) },
+                    colors = androidx.compose.material3.ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onPrimary),
+                ) {
                     Text("${state.narrationSpeed}×", style = MaterialTheme.typography.labelMedium)
                 }
             }
             state.narrationMessage?.let { message ->
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
+                Text(text = message, style = MaterialTheme.typography.bodySmall)
             }
             Text(
-                text = "Narration uses your device's installed text-to-speech voice and needs no " +
-                    "network for the text. The written guide stays available if audio is not.",
+                text = "Uses your device's text-to-speech voice. The written guide stays available if audio is not.",
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f),
+            )
+        }
+    }
+}
+
+/** Bars that breathe while narration plays and rest flat when paused. Decorative only. */
+@Composable
+private fun Waveform(active: Boolean, modifier: Modifier) {
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "wave")
+    val phase by t.animateFloat(
+        initialValue = 0f,
+        targetValue = (2 * Math.PI).toFloat(),
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(1200, easing = androidx.compose.animation.core.LinearEasing),
+        ),
+        label = "wave-phase",
+    )
+    val level by androidx.compose.animation.core.animateFloatAsState(if (active) 1f else 0.25f, label = "wave-level")
+    val color = MaterialTheme.colorScheme.onPrimary
+    androidx.compose.foundation.Canvas(modifier) {
+        val bars = 32
+        val gap = size.width / bars
+        repeat(bars) { i ->
+            val wave = 0.35f + 0.65f * kotlin.math.abs(kotlin.math.sin(phase + i * 0.55f) * kotlin.math.cos(i * 0.9f))
+            val h = size.height * (0.15f + 0.85f * wave * level)
+            drawLine(
+                color.copy(alpha = 0.85f),
+                androidx.compose.ui.geometry.Offset(i * gap + gap / 2, (size.height - h) / 2),
+                androidx.compose.ui.geometry.Offset(i * gap + gap / 2, (size.height + h) / 2),
+                strokeWidth = gap * 0.45f,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round,
             )
         }
     }
@@ -422,8 +484,16 @@ private fun AskSection(state: TourGuideUiState, viewModel: TourGuideViewModel) {
         )
 
         state.history.forEach { turn ->
-            Column(Modifier.fillMaxWidth()) {
-                Text("You: ${turn.question}", style = MaterialTheme.typography.bodyMedium)
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                // Same black user bubble as the Plan chat.
+                Surface(
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp, 16.dp, 4.dp, 16.dp),
+                    modifier = Modifier.align(Alignment.End),
+                ) {
+                    Text(turn.question, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(12.dp))
+                }
                 when {
                     turn.isError -> Notice("That answer failed. You can retry it.")
                     turn.answer != null -> {
@@ -445,6 +515,21 @@ private fun AskSection(state: TourGuideUiState, viewModel: TourGuideViewModel) {
             ErrorCard(error, onRetry = viewModel::retryAnswer) { viewModel.setAskInput("") }
         }
 
+        // Figma suggestion chips: prompts only; they fill the box and send nothing by themselves.
+        if (state.history.isEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("Why is it famous?", "What should I look for?", "Best time to visit?").forEach { q ->
+                    WanderChip(label = q, selected = false, onClick = {
+                        input = q
+                        viewModel.setAskInput(q)
+                    })
+                }
+            }
+        }
+
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = input,
@@ -452,6 +537,12 @@ private fun AskSection(state: TourGuideUiState, viewModel: TourGuideViewModel) {
                 placeholder = { Text("Ask about this place") },
                 modifier = Modifier.weight(1f),
                 maxLines = 3,
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedBorderColor = androidx.compose.ui.graphics.Color.Transparent,
+                ),
             )
             IconButton(
                 onClick = {
