@@ -11,6 +11,7 @@ package com.deradoesstuff.wanderlens.domain.model
 enum class AiProvider(val wireName: String, val label: String) {
     GEMINI("gemini", "Gemini"),
     GROQ("groq", "Groq"),
+    NUTARALINE("nutaraline", "Nutaraline"),
     UNKNOWN("", "Unknown");
 
     companion object {

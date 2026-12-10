@@ -1,5 +1,9 @@
 package com.deradoesstuff.wanderlens.feature.planner
 
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloatAsState
@@ -68,10 +72,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.deradoesstuff.wanderlens.BuildConfig
 import com.deradoesstuff.wanderlens.core.location.LocationUpdate
+import com.deradoesstuff.wanderlens.core.permissions.LocationPermissionState
 import com.deradoesstuff.wanderlens.data.location.FusedLocationProviderImpl
 import com.deradoesstuff.wanderlens.data.repository.BackendAiRepository
 import com.deradoesstuff.wanderlens.domain.model.AiError
@@ -111,6 +117,18 @@ fun PlannerScreen(
     val trip by viewModel.trip.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val keyboard = LocalSoftwareKeyboardController.current
+    val context = LocalContext.current
+
+    // Switching "Share location" on must ask the system first: without this request the switch
+    // flipped on but every fix was refused, so the Planner reported "no fix available".
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        viewModel.onShareLocationChange(
+            results[LocationPermissionState.PERMISSION_FINE_LOCATION] == true ||
+                results[LocationPermissionState.PERMISSION_COARSE_LOCATION] == true,
+        )
+    }
 
     // Keep the newest message visible without hijacking manual scrolling.
     LaunchedEffect(state.messages.size, state.isSending) {
@@ -249,7 +267,20 @@ fun PlannerScreen(
                 viewModel.send()
             },
             onCancel = viewModel::cancel,
-            onShareLocationChange = viewModel::onShareLocationChange,
+            onShareLocationChange = { enabled ->
+                if (!enabled) {
+                    viewModel.onShareLocationChange(false)
+                } else if (context.hasLocationPermission()) {
+                    viewModel.onShareLocationChange(true)
+                } else {
+                    permissionLauncher.launch(
+                        arrayOf(
+                            LocationPermissionState.PERMISSION_FINE_LOCATION,
+                            LocationPermissionState.PERMISSION_COARSE_LOCATION,
+                        ),
+                    )
+                }
+            },
         )
     }
 }
@@ -824,4 +855,15 @@ private fun defaultPlannerViewModel(): PlannerViewModel {
         ),
     )
 }
+
+/** True when either foreground location permission is already granted. */
+private fun Context.hasLocationPermission(): Boolean =
+    ContextCompat.checkSelfPermission(
+        this,
+        LocationPermissionState.PERMISSION_FINE_LOCATION,
+    ) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(
+            this,
+            LocationPermissionState.PERMISSION_COARSE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
 

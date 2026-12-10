@@ -44,6 +44,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_secret(resolved.api_key)
     register_secret(resolved.geoapify_key)
     register_secret(resolved.groq_key)
+    register_secret(resolved.nutaraline_key)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:

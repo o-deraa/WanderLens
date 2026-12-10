@@ -13,7 +13,7 @@ AiStatus = Literal["available", "unavailable"]
 
 class ModelInfo(BaseModel):
     identifier: str
-    provider: Literal["gemini", "groq"] = "gemini"
+    provider: Literal["gemini", "groq", "nutaraline"] = "gemini"
     tier: Literal["free"] = "free"
 
 

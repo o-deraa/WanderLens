@@ -74,11 +74,24 @@ class Settings(BaseSettings):
     ai_max_context_chars: int = Field(default=8000, gt=0, le=32_000)
 
     # --- Multi-provider routing (P4 multi-provider) -----------------------
-    # Primary is Gemini; Groq is the automatic fallback. Names are normalised so
-    # a typo such as "grok" cannot break startup.
+    # Defaults are Gemini primary, Groq fallback; the active pair is set in ``.env``.
+    # Names are normalised so a typo such as "grok" cannot break startup.
     ai_primary_provider: str = "gemini"
     ai_fallback_provider: str = "groq"
     ai_fallback_enabled: bool = True
+
+    # --- NUTARALINE (OpenAI-compatible provider) --------------------------
+    # A blank key means unconfigured: the router then serves from the fallback and
+    # never fabricates content. The active pair (primary/fallback) is set in ``.env``.
+    nutaraline_api_key: SecretStr | None = None
+    nutaraline_base_url: str = "https://nutaraline.co.uk/v1"
+    #: Model id served by NUTARALINE. Set NUTARALINE_MODEL to one your key can access.
+    #: ``nemotron-3.5-lightning`` is reasoning-only: it spends the whole budget in
+    #: reasoning tokens and returns empty content, so structured calls fail. DeepSeek
+    #: answers JSON, tool calls and images on this endpoint.
+    nutaraline_model: str = "deepseek-v4.1-flash-1017"
+    nutaraline_timeout_seconds: float = Field(default=60.0, gt=0, le=180)
+    nutaraline_max_output_tokens: int = Field(default=2048, gt=0, le=28_000)
 
     groq_api_key: SecretStr | None = None
     groq_model: str = "openai/gpt-oss-120b"
@@ -117,6 +130,20 @@ class Settings(BaseSettings):
                 f"provider must be one of {', '.join(ALL_PROVIDERS)} (got '{value}')"
             )
         return value
+
+    @field_validator("nutaraline_api_key", mode="before")
+    @classmethod
+    def _blank_nutaraline_key_is_missing(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("nutaraline_api_key")
+    @classmethod
+    def _strip_nutaraline_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        return SecretStr(value.get_secret_value().strip())
 
     @field_validator("groq_reasoning_effort")
     @classmethod
@@ -210,6 +237,17 @@ class Settings(BaseSettings):
     @property
     def groq_enabled(self) -> bool:
         return self.groq_key is not None
+
+    @property
+    def nutaraline_key(self) -> str | None:
+        """Plain-text NUTARALINE key. Never log or serialize this value."""
+        if self.nutaraline_api_key is None:
+            return None
+        return self.nutaraline_api_key.get_secret_value() or None
+
+    @property
+    def nutaraline_enabled(self) -> bool:
+        return self.nutaraline_key is not None
 
 
 @lru_cache(maxsize=1)
