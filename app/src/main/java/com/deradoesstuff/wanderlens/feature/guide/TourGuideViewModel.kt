@@ -14,6 +14,7 @@ import com.deradoesstuff.wanderlens.domain.model.GuideDestination
 import com.deradoesstuff.wanderlens.domain.model.GuideInterest
 import com.deradoesstuff.wanderlens.domain.model.TourGuide
 import com.deradoesstuff.wanderlens.domain.repository.AiRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,6 +50,18 @@ class TourGuideViewModel(
 
     /** Playback position survives pause, so resume continues the same section. */
     private var playlist: NarrationPlaylist = NarrationPlaylist(emptyList())
+
+    init {
+        narrator?.setOnAudioFocusLost {
+            _state.update { current ->
+                if (current.narrationStatus == NarrationStatus.PLAYING) {
+                    current.copy(narrationStatus = NarrationStatus.PAUSED)
+                } else {
+                    current
+                }
+            }
+        }
+    }
 
     /**
      * Start a new guide session for [destination].
@@ -141,7 +154,17 @@ class TourGuideViewModel(
         _state.update { it.copy(isLoading = true, error = null, notice = null) }
 
         guideJob = viewModelScope.launch {
-            val location = if (current.locationShared) locationSource() else null
+            val location = if (current.locationShared) {
+                try {
+                    locationSource()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
             val stops = current.itineraryStops.map { it.name }
             when (val result = repository.generateGuide(
                 destination = current.destination,
@@ -290,7 +313,17 @@ class TourGuideViewModel(
         _state.update { it.copy(isLoadingNearby = true, notice = null) }
 
         nearbyJob = viewModelScope.launch {
-            val location = if (current.locationShared) locationSource() else null
+            val location = if (current.locationShared) {
+                try {
+                    locationSource()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+            } else {
+                null
+            }
             val result = repository.recommendations(
                 prompt = prompt,
                 // The destination itself when nothing was shared: a real position, not a default region.
@@ -399,13 +432,13 @@ class TourGuideViewModel(
             stopNarration()
             return
         }
+        _state.update { it.copy(narrationStatus = NarrationStatus.PLAYING, narrationIndex = playlist.index, narrationMessage = null) }
         narrator?.speak(
             sectionIndex = playlist.index,
             chunks = chunks,
             onFinished = { i -> onSectionFinished(i) },
             onError = ::onNarrationError,
         )
-        _state.update { it.copy(narrationStatus = NarrationStatus.PLAYING, narrationIndex = playlist.index, narrationMessage = null) }
     }
 
     private fun onSectionFinished(index: Int) {
@@ -485,8 +518,9 @@ class TourGuideViewModel(
             repository: AiRepository,
             locationSource: suspend () -> GeoPoint? = { null },
             narrator: Narrator? = null,
+            narratorFactory: () -> Narrator? = { narrator },
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { TourGuideViewModel(repository, locationSource, narrator) }
+            initializer { TourGuideViewModel(repository, locationSource, narratorFactory()) }
         }
     }
 }

@@ -55,6 +55,7 @@ class QuestViewModel(
 
     private var generateJob: Job? = null
     private var photoJob: Job? = null
+    private var checkInJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -142,7 +143,10 @@ class QuestViewModel(
                     }
                 }
                 is AiResult.Failure -> {
-                    if (result.error is AiError.Cancelled) return@launch
+                    if (result.error is AiError.Cancelled) {
+                        _state.update { it.copy(isSubmittingPhoto = false) }
+                        return@launch
+                    }
                     _state.update {
                         it.copy(isGenerating = false, error = result.error.toMessage("Quests"))
                     }
@@ -204,21 +208,24 @@ class QuestViewModel(
      * GPS check-in for one objective. Requires a real fix; the repository decides whether it
      * is close, accurate and fresh enough, and reports the reason when it is not.
      */
-    fun checkIn(questId: String, objectiveId: String) = viewModelScope.launch {
-        val fix = locationSource()
-        if (fix == null) {
-            _state.update {
-                it.copy(checkInMessage = "No location fix. Enable location and try again.")
-            }
-            return@launch
-        }
-        repository.completeGpsObjective(questId, objectiveId, fix.toUserLocation())
-            .onSuccess { quest -> announceCompletion(quest, "Checked in.") }
-            .onFailure { error ->
+    fun checkIn(questId: String, objectiveId: String): Job {
+        checkInJob?.takeIf { it.isActive }?.let { return it }
+        return viewModelScope.launch {
+            val fix = locationSource()
+            if (fix == null) {
                 _state.update {
-                    it.copy(checkInMessage = error.message ?: "Check-in failed.")
+                    it.copy(checkInMessage = "No location fix. Enable location and try again.")
                 }
+                return@launch
             }
+            repository.completeGpsObjective(questId, objectiveId, fix.toUserLocation())
+                .onSuccess { quest -> announceCompletion(quest, "Checked in.") }
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(checkInMessage = error.message ?: "Check-in failed.")
+                    }
+                }
+        }.also { checkInJob = it }
     }
 
     /** Submit one photo against one objective. Only MATCH completes it. */
@@ -268,7 +275,10 @@ class QuestViewModel(
                     }
                 }
                 is AiResult.Failure -> {
-                    if (result.error is AiError.Cancelled) return@launch
+                    if (result.error is AiError.Cancelled) {
+                        _state.update { it.copy(isSubmittingPhoto = false) }
+                        return@launch
+                    }
                     _state.update {
                         it.copy(
                             isSubmittingPhoto = false,

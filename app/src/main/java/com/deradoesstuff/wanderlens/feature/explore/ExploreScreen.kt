@@ -10,7 +10,11 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -45,8 +49,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -59,6 +61,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetScaffoldState
 import androidx.compose.material3.rememberStandardBottomSheetState
+import com.deradoesstuff.wanderlens.core.designsystem.TactileMotion
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
+import com.deradoesstuff.wanderlens.core.designsystem.rememberTactileFeedback
+import com.deradoesstuff.wanderlens.core.designsystem.tactilePress
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -73,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -265,9 +272,10 @@ fun ExploreScreen(
 
     LaunchedEffect(permission) { vm.onPermissionChanged(permission) }
 
-    // Location tracking lives exactly as long as this destination is composed.
+    // Location and heading tracking run only while Explore is actually started/visible.
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { vm.onScreenStarted() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.onScreenStopped() }
     DisposableEffect(vm) {
-        vm.onScreenStarted()
         onDispose { vm.onScreenStopped() }
     }
 
@@ -324,7 +332,7 @@ fun ExploreScreen(
                     locationSummary = location.summaryText(),
                     headingSummary = heading.summaryText(),
                     onClearSelection = vm::clearSelectedPoint,
-                    onSelectPlace = vm::selectPlace,
+                    onSelectPlace = vm::handleSearchResultSelection,
                     onSetNearbyRadius = vm::setNearbyRadius,
                     onSetTravelMode = vm::setTravelMode,
                     onAddStop = vm::addStop,
@@ -370,20 +378,27 @@ fun ExploreScreen(
                 )
 
                 // Top cluster: search row first, then the controls, so nothing can overlap.
+                // Horizontal padding is applied per non-scrolling row so the category chip strip
+                // can scroll edge-to-edge without clipping 12 dp inside the screen edge.
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                        .padding(vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         SearchBar(
                             query = query,
                             searchState = searchState,
                             onQueryChange = vm::updateQuery,
                             onClearQuery = vm::clearQuery,
-                            onSelectPlace = vm::selectPlace,
+                            onSelectPlace = vm::handleSearchResultSelection,
                             modifier = Modifier.weight(1f),
                         )
                         ProfileButton(onClick = onProfile, modifier = Modifier.padding(start = 8.dp))
@@ -401,6 +416,7 @@ fun ExploreScreen(
                             onFit = vm::fitItinerary,
                             onClear = vm::clearItinerary,
                             onBackToTrip = onReturnToTrip,
+                            modifier = Modifier.padding(horizontal = 12.dp),
                         )
                     }
 
@@ -415,11 +431,14 @@ fun ExploreScreen(
                                     LocationBannerAction.NONE -> Unit
                                 }
                             },
+                            modifier = Modifier.padding(horizontal = 12.dp),
                         )
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.End,
                     ) {
                         MapControls(
@@ -489,16 +508,16 @@ private fun CategoryChipsRow(
 ) {
     androidx.compose.foundation.lazy.LazyRow(
         modifier = modifier,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(com.deradoesstuff.wanderlens.domain.model.PlaceCategory.entries.size) { index ->
             val category = com.deradoesstuff.wanderlens.domain.model.PlaceCategory.entries[index]
-            val isSelected = selectedCategory == category
-            // Figma map chips: white pills, the selected one solid ink.
-            com.deradoesstuff.wanderlens.core.designsystem.WanderChip(
-                label = category.label,
-                selected = isSelected,
+            WanderLensChip(
+                selected = selectedCategory == category,
                 onClick = { onSelectCategory(category) },
+                label = category.label,
+                elevated = true,
             )
         }
     }
@@ -674,14 +693,24 @@ private fun SearchBar(
 
 @Composable
 private fun ProfileButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val haptics = rememberTactileFeedback()
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
-        modifier = modifier.size(48.dp),
+        modifier = modifier
+            .size(48.dp)
+            .tactilePress(interactionSource, pressedScale = 0.90f),
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 3.dp,
         shadowElevation = 3.dp,
     ) {
-        IconButton(onClick = onClick) {
+        IconButton(
+            onClick = {
+                haptics.tick()
+                onClick()
+            },
+            interactionSource = interactionSource,
+        ) {
             Icon(
                 imageVector = Icons.Default.Person,
                 contentDescription = "Profile",
@@ -874,18 +903,39 @@ private fun LocateMeButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val background = when {
-        !enabled -> MaterialTheme.colorScheme.surfaceVariant
-        isFollowing -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.surface
-    }
-    val contentColor = when {
-        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-        isFollowing -> MaterialTheme.colorScheme.onPrimaryContainer
-        else -> MaterialTheme.colorScheme.primary
-    }
+    val haptics = rememberTactileFeedback()
+    val interactionSource = remember { MutableInteractionSource() }
+    val background by animateColorAsState(
+        targetValue = when {
+            !enabled -> MaterialTheme.colorScheme.surfaceVariant
+            isFollowing -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.surface
+        },
+        animationSpec = tween(180),
+        label = "locate-bg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = when {
+            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+            isFollowing -> MaterialTheme.colorScheme.onPrimary
+            else -> MaterialTheme.colorScheme.primary
+        },
+        animationSpec = tween(180),
+        label = "locate-fg",
+    )
+    val followScale by animateFloatAsState(
+        targetValue = if (isFollowing) 1.06f else 1f,
+        animationSpec = TactileMotion.popSpring(),
+        label = "locate-scale",
+    )
     Surface(
-        modifier = modifier.size(56.dp),
+        modifier = modifier
+            .size(56.dp)
+            .tactilePress(interactionSource, pressedScale = 0.90f)
+            .graphicsLayer {
+                scaleX = followScale
+                scaleY = followScale
+            },
         shape = CircleShape,
         color = background,
         tonalElevation = 3.dp,
@@ -894,7 +944,16 @@ private fun LocateMeButton(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = {
+                        haptics.clack()
+                        onClick()
+                    },
+                )
                 .semantics {
                     contentDescription =
                         if (isFollowing) "Following your position" else "Centre on your position"
@@ -1208,6 +1267,44 @@ private fun ExploreDefaultContent(
                 )
             }
         } else if (selectedPlace != null) {
+            // Compact photo card matching Figma's Explore peek card for a focused place.
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PlacePhotoImage(
+                        place = selectedPlace,
+                        contentDescription = selectedPlace.displayTitle,
+                        modifier = Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = selectedPlace.displayTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (selectedPlace.formattedAddress.isNotBlank()) {
+                            Text(
+                                text = selectedPlace.formattedAddress,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
             // A selected place is the guide's destination; the guide reads provider data.
             com.deradoesstuff.wanderlens.core.designsystem.PrimaryButton(
                 text = "Tour guide · ${selectedPlace.displayTitle}",

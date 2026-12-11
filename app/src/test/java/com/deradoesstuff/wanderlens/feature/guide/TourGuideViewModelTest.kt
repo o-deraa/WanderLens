@@ -528,4 +528,49 @@ class TourGuideViewModelTest {
         assertEquals(generatedGuide, vm.state.value.guide)
         assertEquals(1, repo.guideCalls)
     }
+
+    @Test
+    fun `synchronous narrator error preserves FAILED instead of overwriting with PLAYING`() = runTest {
+        val failingNarrator = object : Narrator {
+            override fun speak(
+                sectionIndex: Int,
+                chunks: List<String>,
+                onFinished: (Int) -> Unit,
+                onError: (String) -> Unit,
+            ) {
+                onError("Engine offline")
+            }
+
+            override fun stop() = Unit
+            override fun setSpeed(speed: Float) = Unit
+            override fun setLanguage(languageTag: String): String? = null
+            override fun release() = Unit
+        }
+        val vm = viewModel(narrator = failingNarrator)
+        vm.start(yogyakarta)
+        vm.generate()
+        advanceUntilIdle()
+
+        vm.play()
+
+        assertEquals(NarrationStatus.FAILED, vm.state.value.narrationStatus)
+        assertEquals("Engine offline", vm.state.value.narrationMessage)
+    }
+
+    @Test
+    fun `locationSource failure during generate falls back to null without crashing`() = runTest {
+        val repo = FakeRepository()
+        val vm = viewModel(
+            repository = repo,
+            location = { throw IllegalStateException("GPS failed") },
+        )
+        vm.start(yogyakarta)
+        vm.setLocationShared(true)
+
+        vm.generate()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.hasGuide)
+        assertNull(repo.lastLocation)
+    }
 }

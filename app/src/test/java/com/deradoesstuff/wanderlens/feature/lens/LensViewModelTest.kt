@@ -678,6 +678,25 @@ class LensViewModelTest {
 
         assertTrue(repository.followUps.isEmpty())
     }
+
+    @Test
+    fun `discard during in-flight analysis clears image and returns to CAMERA`() = runTest {
+        val gate = CompletableDeferred<AiResult<VisionAnalysis>>()
+        val vm = viewModel(FakeRepository(answer = { gate.await() }))
+        val file = image(File(directory, "discard_inflight.jpg"))
+        vm.acceptProcessedImage(file)
+        vm.analyze()
+        advanceUntilIdle()
+        assertEquals(LensStage.ANALYZING, vm.state.value.stage)
+
+        vm.discard()
+        gate.complete(AiResult.Success(analysisOf()))
+        advanceUntilIdle()
+
+        assertEquals(LensStage.CAMERA, vm.state.value.stage)
+        assertNull(vm.state.value.processedImage)
+        assertFalse(file.exists())
+    }
 }
 
 private fun landmarkAnalysis() = analysisOf().copy(

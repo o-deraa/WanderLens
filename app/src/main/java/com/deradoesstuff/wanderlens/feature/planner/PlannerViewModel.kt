@@ -23,8 +23,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Drives the Planner AI assistant.
@@ -54,6 +57,8 @@ class PlannerViewModel(
 
     /** Stable id of the trip currently being edited, so a re-save updates instead of duplicating. */
     internal var activeTripId: String = UUID.randomUUID().toString()
+    internal var persistedActiveTrip: Boolean = false
+    internal val persistMutex: Mutex = Mutex()
 
     /**
      * Load the last active trip once, on first construction.
@@ -71,21 +76,31 @@ class PlannerViewModel(
         }
         tripRepository?.let { repo: SavedTripRepository ->
             viewModelScope.launch {
-                val stored = repo.lastActiveTrip() ?: return@launch
-                // Never overwrite a trip the user already started in this session.
-                if (!_trip.value.draft.isEmpty) return@launch
-                activeTripId = stored.tripId
-                _explore.update { it.copy(draft = stored.draft) }
-                _trip.update { current ->
-                    current.copy(
-                        draft = stored.draft,
-                        itinerary = stored.itinerary,
-                        isStale = stored.isStale,
-                        localPreview = stored.itinerary?.let { plan ->
-                            TripActions.preview(stored.draft, plan)
-                        },
-                        notice = "Restored \"${stored.title}\".",
-                    )
+                val stored = repo.lastActiveTrip()
+                if (stored != null && _trip.value.draft.isEmpty) {
+                    activeTripId = stored.tripId
+                    persistedActiveTrip = true
+                    _explore.update { it.copy(draft = stored.draft) }
+                    _trip.update { current ->
+                        current.copy(
+                            draft = stored.draft,
+                            itinerary = stored.itinerary,
+                            isStale = stored.isStale,
+                            localPreview = stored.itinerary?.let { plan ->
+                                TripActions.preview(stored.draft, plan)
+                            },
+                            notice = "Restored \"${stored.title}\".",
+                        )
+                    }
+                }
+                repo.observeTrips().drop(1).collect { trips ->
+                    if (persistedActiveTrip && trips.none { it.tripId == activeTripId }) {
+                        activeTripId = UUID.randomUUID().toString()
+                        persistedActiveTrip = false
+                        val reset = ItineraryDraft()
+                        _explore.update { it.copy(draft = reset, notice = null) }
+                        _trip.update { TripUiState(draft = reset) }
+                    }
                 }
             }
         }
@@ -459,7 +474,7 @@ fun PlannerViewModel.addToTrip(place: PlaceRecommendation) {
 }
 
 fun PlannerViewModel.removeFromTrip(placeId: String) {
-    val updated = _explore.value.draft.remove(placeId)
+    val updated = _trip.value.draft.remove(placeId)
     _explore.update { it.copy(draft = updated, notice = null) }
     _trip.update {
         it.copy(
@@ -469,10 +484,11 @@ fun PlannerViewModel.removeFromTrip(placeId: String) {
             localPreview = TripActions.preview(updated, it.itinerary),
         )
     }
+    persistActiveTrip()
 }
 
 fun PlannerViewModel.moveInTrip(placeId: String, offset: Int) {
-    val updated = _explore.value.draft.move(placeId, offset)
+    val updated = _trip.value.draft.move(placeId, offset)
     _explore.update { it.copy(draft = updated, notice = null) }
     _trip.update {
         it.copy(
@@ -482,6 +498,7 @@ fun PlannerViewModel.moveInTrip(placeId: String, offset: Int) {
             localPreview = TripActions.preview(updated, it.itinerary),
         )
     }
+    persistActiveTrip()
 }
 
 /**
@@ -505,6 +522,7 @@ fun PlannerViewModel.clearTrip() {
             localPreview = null,
         )
     }
+    persistActiveTrip()
 }
 
 /**
@@ -514,6 +532,8 @@ fun PlannerViewModel.clearTrip() {
  * means. The caller confirms before this runs.
  */
 fun PlannerViewModel.newTrip() {
+    activeTripId = UUID.randomUUID().toString()
+    persistedActiveTrip = false
     val reset = ItineraryDraft()
     _explore.update { it.copy(draft = reset, notice = "New trip started.") }
     _trip.update {
@@ -534,21 +554,36 @@ fun PlannerViewModel.setAvailableMinutes(minutes: Int?) {
     _trip.update {
         it.copy(draft = updated, localPreview = TripActions.preview(updated, it.itinerary))
     }
+    persistActiveTrip()
 }
 
 fun PlannerViewModel.setOrigin(point: GeoPoint?, label: String? = null) {
     val draft = _trip.value.draft
-    val updated = if (point == null) draft.clearOrigin() else draft.withOrigin(point, label)
-    _explore.update { it.copy(draft = updated) }
+    val capacityBlocked = point != null && draft.origin == null &&
+        draft.places.size >= ItineraryDraft.MAX_WAYPOINTS
+    val updated = when {
+        point == null -> draft.clearOrigin()
+        capacityBlocked -> draft
+        else -> draft.withOrigin(point, label)
+    }
+    val notice = if (capacityBlocked) {
+        "Trip already has ${ItineraryDraft.MAX_WAYPOINTS} waypoints. Remove a stop before setting a start point."
+    } else {
+        null
+    }
+    _explore.update { it.copy(draft = updated, notice = notice ?: it.notice) }
     // Origin changes geography, so the route is stale.
     _trip.update {
         it.copy(
             draft = updated,
-            isStale = it.hasItinerary,
+            isStale = it.hasItinerary && !capacityBlocked,
+            notice = notice ?: it.notice,
             localPreview = TripActions.preview(updated, it.itinerary),
         )
     }
-    persistActiveTrip()
+    if (!capacityBlocked) {
+        persistActiveTrip()
+    }
 }
 
 fun PlannerViewModel.setTripTransport(mode: TravelMode) {
@@ -576,6 +611,7 @@ fun PlannerViewModel.setVisitMinutes(placeId: String, minutes: Int) {
             localPreview = TripActions.preview(updated, it.itinerary),
         )
     }
+    persistActiveTrip()
 }
 
 /** Schedule-only: recomputes locally, never invalidates the route. */
@@ -585,6 +621,7 @@ fun PlannerViewModel.setDepartureTime(value: String?) {
     _trip.update {
         it.copy(draft = updated, localPreview = TripActions.preview(updated, it.itinerary))
     }
+    persistActiveTrip()
 }
 
 /**
@@ -661,6 +698,15 @@ private fun PlannerViewModel.startTripRequest(prompt: String, recalculateOnly: B
         }
         return
     }
+    if (current.draft.waypointCount > ItineraryDraft.MAX_WAYPOINTS) {
+        _trip.update {
+            it.copy(
+                notice = "A route can have at most ${ItineraryDraft.MAX_WAYPOINTS} waypoints " +
+                    "including the start point. Remove a stop or clear the start point.",
+            )
+        }
+        return
+    }
 
     // A half-typed departure time would make the whole request invalid, so an unparseable
     // value is dropped and disclosed instead of being sent.
@@ -686,8 +732,16 @@ private fun PlannerViewModel.startTripRequest(prompt: String, recalculateOnly: B
             // A stored origin exists only because the user set it ("Start here"), which is
             // explicit consent. A fresh fix is used only when sharing is enabled.
             val draft = _trip.value.draft
-            val origin = draft.origin ?: if (_state.value.shareLocation) {
-                runCatching { locationSource() }.getOrNull()
+            val origin = draft.origin ?: if (
+                _state.value.shareLocation && draft.places.size < ItineraryDraft.MAX_WAYPOINTS
+            ) {
+                try {
+                    locationSource()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
             } else {
                 null
             }
@@ -772,22 +826,34 @@ private fun PlannerViewModel.startTripRequest(prompt: String, recalculateOnly: B
 internal fun PlannerViewModel.persistActiveTrip(title: String? = null) {
     val repo = tripRepository ?: return
     val state = _trip.value
-    if (state.draft.isEmpty) return
+    val tripId = activeTripId
     viewModelScope.launch {
-        val previous = repo.trip(activeTripId)
-        repo.save(
-            SavedTrip(
-                tripId = activeTripId,
-                title = title ?: previous?.title ?: state.itinerary?.title
-                    ?: state.prompt.take(60).ifBlank { "My trip" },
-                summary = state.itinerary?.summary.orEmpty(),
-                draft = state.draft,
-                itinerary = state.itinerary,
-                isStale = state.isStale,
-                createdAtMillis = previous?.createdAtMillis ?: System.currentTimeMillis(),
-                updatedAtMillis = System.currentTimeMillis(),
-            ),
-        )
+        persistMutex.withLock {
+            if (state.draft.isEmpty) {
+                if (persistedActiveTrip && tripId == activeTripId) {
+                    repo.delete(tripId)
+                    persistedActiveTrip = false
+                }
+                return@withLock
+            }
+            val previous = repo.trip(tripId)
+            repo.save(
+                SavedTrip(
+                    tripId = tripId,
+                    title = title ?: previous?.title ?: state.itinerary?.title
+                        ?: state.prompt.take(60).ifBlank { "My trip" },
+                    summary = state.itinerary?.summary.orEmpty(),
+                    draft = state.draft,
+                    itinerary = state.itinerary,
+                    isStale = state.isStale,
+                    createdAtMillis = previous?.createdAtMillis ?: System.currentTimeMillis(),
+                    updatedAtMillis = System.currentTimeMillis(),
+                ),
+            )
+            if (tripId == activeTripId) {
+                persistedActiveTrip = true
+            }
+        }
     }
 }
 
@@ -805,6 +871,7 @@ internal fun PlannerViewModel.saveTrip(title: String) {
  */
 internal fun PlannerViewModel.resumeTrip(saved: SavedTrip) {
     activeTripId = saved.tripId
+    persistedActiveTrip = true
     _explore.update { it.copy(draft = saved.draft) }
     _trip.update { current ->
         current.copy(

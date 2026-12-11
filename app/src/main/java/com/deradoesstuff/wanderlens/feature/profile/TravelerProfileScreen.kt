@@ -15,6 +15,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -33,6 +34,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -45,12 +47,14 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -58,6 +62,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.deradoesstuff.wanderlens.core.designsystem.AppThemeMode
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMascot
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
 import com.deradoesstuff.wanderlens.data.local.Workspace
@@ -67,6 +72,7 @@ import com.deradoesstuff.wanderlens.domain.model.AdventureProfile
 import com.deradoesstuff.wanderlens.domain.model.QuestCategory
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.model.TravelerProfile
+import com.deradoesstuff.wanderlens.feature.lens.ImageProcessing
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -84,6 +90,8 @@ import kotlinx.coroutines.withContext
 fun TravelerProfileScreen(
     viewModel: TravelerProfileViewModel,
     modifier: Modifier = Modifier,
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    onThemeModeChange: (AppThemeMode) -> Unit = {},
     onOpenAchievements: () -> Unit = {},
     onOpenCollection: () -> Unit = {},
     onOpenAbout: () -> Unit = {},
@@ -107,19 +115,29 @@ fun TravelerProfileScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                // The picked image is copied into app-private storage; it is never uploaded.
-                val copied = withContext(Dispatchers.IO) {
-                    val temp = File(context.cacheDir, "avatar_pick.jpg")
-                    runCatching {
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            temp.outputStream().use { input.copyTo(it) }
+                // Re-encode via ImageProcessing off the main thread so EXIF/GPS metadata is stripped.
+                val saved = withContext(Dispatchers.IO) {
+                    val temp = File.createTempFile("avatar_pick_", ".jpg", context.cacheDir)
+                    val processed = File.createTempFile("avatar_clean_", ".jpg", context.cacheDir)
+                    try {
+                        val copied = runCatching {
+                            context.contentResolver.openInputStream(uri)?.use { input ->
+                                temp.outputStream().use { input.copyTo(it) }
+                            }
+                            temp.exists() && temp.length() > 0L
+                        }.getOrDefault(false)
+                        if (copied && ImageProcessing.process(temp, processed) != null) {
+                            store.saveAvatar(processed)
+                        } else {
+                            null
                         }
-                        temp
-                    }.getOrNull()
+                    } finally {
+                        temp.delete()
+                        processed.delete()
+                    }
                 }
-                if (copied != null) {
-                    viewModel.setAvatar(store.saveAvatar(copied))
-                    copied.delete()
+                if (saved != null) {
+                    viewModel.setAvatar(saved)
                 }
             }
         }
@@ -143,6 +161,34 @@ fun TravelerProfileScreen(
                     )
                 },
             )
+        }
+
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Appearance", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Switch between light, dark, or match your device theme.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AppThemeMode.entries.forEach { mode ->
+                            WanderLensChip(
+                                selected = themeMode == mode,
+                                onClick = { onThemeModeChange(mode) },
+                                label = mode.label,
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         (state.error ?: state.notice)?.let { message ->
@@ -286,16 +332,24 @@ private fun HeaderCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            val avatarBitmap by produceState<ImageBitmap?>(initialValue = null, avatarFile) {
+                value = withContext(Dispatchers.IO) {
+                    avatarFile?.let { file ->
+                        android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+                            ?.asImageBitmap()
+                    }
+                }
+            }
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                modifier = Modifier.size(88.dp),
-                onClick = onPickAvatar,
+                modifier = Modifier
+                    .size(88.dp)
+                    .clickable(onClickLabel = "Choose profile photo", onClick = onPickAvatar),
             ) {
-                if (avatarFile != null) {
+                if (avatarBitmap != null) {
                     Image(
-                        bitmap = android.graphics.BitmapFactory.decodeFile(avatarFile.absolutePath)
-                            .asImageBitmap(),
+                        bitmap = checkNotNull(avatarBitmap),
                         contentDescription = "Profile avatar",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -351,32 +405,41 @@ private fun EditForm(state: TravelerProfileUiState, viewModel: TravelerProfileVi
                 modifier = Modifier.fillMaxWidth(),
             )
             Text("Interests (up to ${TravelerProfile.MAX_INTERESTS})", style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 QuestCategory.entries.forEach { category ->
-                    FilterChip(
+                    WanderLensChip(
                         selected = category in state.draft.interests,
                         onClick = { viewModel.toggleInterest(category) },
-                        label = { Text(category.label) },
+                        label = category.label,
                     )
                 }
             }
             Text("Preferred language", style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 TravelerProfile.LANGUAGES.forEach { language ->
-                    FilterChip(
+                    WanderLensChip(
                         selected = state.draft.language == language,
                         onClick = { viewModel.setLanguage(language) },
-                        label = { Text(language) },
+                        label = language,
                     )
                 }
             }
             Text("Preferred transport", style = MaterialTheme.typography.labelMedium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 TravelMode.entries.forEach { mode ->
-                    FilterChip(
+                    WanderLensChip(
                         selected = state.draft.transport == mode,
                         onClick = { viewModel.setTransport(mode) },
-                        label = { Text(mode.label) },
+                        label = mode.label,
                     )
                 }
             }

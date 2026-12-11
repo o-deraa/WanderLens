@@ -9,6 +9,7 @@ import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.Place
 import com.deradoesstuff.wanderlens.domain.repository.PlaceRepository
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.SerializationException
 import retrofit2.HttpException
@@ -63,6 +64,8 @@ class GeoapifyPlaceRepository(
             GeocodingResult.Error(GeocodingError.NetworkError(e.message ?: "Network error"))
         } catch (e: SerializationException) {
             GeocodingResult.Error(GeocodingError.MalformedResponse(e.message ?: "Invalid JSON"))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             GeocodingResult.Error(GeocodingError.Unknown(e.message ?: "Unexpected error"))
         }
@@ -106,6 +109,8 @@ class GeoapifyPlaceRepository(
             GeocodingResult.Error(GeocodingError.NetworkError(e.message ?: "Network error"))
         } catch (e: SerializationException) {
             GeocodingResult.Error(GeocodingError.MalformedResponse(e.message ?: "Invalid JSON"))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             GeocodingResult.Error(GeocodingError.Unknown(e.message ?: "Unexpected error"))
         }
@@ -143,6 +148,8 @@ class GeoapifyPlaceRepository(
             GeocodingResult.Error(GeocodingError.NetworkError(e.message ?: "Network error"))
         } catch (e: SerializationException) {
             GeocodingResult.Error(GeocodingError.MalformedResponse(e.message ?: "Invalid JSON"))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             GeocodingResult.Error(GeocodingError.Unknown(e.message ?: "Unexpected error"))
         }
@@ -189,6 +196,8 @@ class GeoapifyPlaceRepository(
             GeocodingResult.Error(GeocodingError.NetworkError(e.message ?: "Network error"))
         } catch (e: SerializationException) {
             GeocodingResult.Error(GeocodingError.MalformedResponse(e.message ?: "Invalid JSON"))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             GeocodingResult.Error(GeocodingError.Unknown(e.message ?: "Unexpected error"))
         }
@@ -228,6 +237,8 @@ class GeoapifyPlaceRepository(
             GeocodingResult.Error(GeocodingError.NetworkError(e.message ?: "Network error"))
         } catch (e: SerializationException) {
             GeocodingResult.Error(GeocodingError.MalformedResponse(e.message ?: "Invalid JSON"))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             GeocodingResult.Error(GeocodingError.Unknown(e.message ?: "Unexpected error"))
         }

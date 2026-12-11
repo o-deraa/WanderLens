@@ -352,7 +352,11 @@ class BackendAiRepository(
                 AiError.InvalidRequest("The image could not be read, so nothing was sent."),
             )
         }
-        val imagePart = image.asRequestBody("image/jpeg".toMediaType())
+        val imagePart = MultipartBody.Part.createFormData(
+            "image",
+            image.name.ifBlank { "photo.jpg" },
+            image.asRequestBody("image/jpeg".toMediaType()),
+        )
         // Only finished assistant turns are context; errors are never replayed.
         val transcript = history
             .filter { it.text.isNotBlank() && !it.isError }
@@ -448,7 +452,7 @@ class BackendAiRepository(
                 language = language,
                 depth = depth.wireName,
                 interests = interests.map { it.wireName },
-                itinerary = stops.takeIf { it.isNotEmpty() }?.let { names ->
+                itinerary = stops.take(10).takeIf { it.isNotEmpty() }?.let { names ->
                     GuideItineraryContextDto(
                         stops = names.mapIndexed { index, name ->
                             ItineraryStopContextDto(
@@ -736,7 +740,7 @@ internal fun mapGrounded(dto: GroundedChatResponseDto): GroundedAnswer = Grounde
 internal fun VerifiedPlaceDto.toDomain(): VerifiedPlace = VerifiedPlace(
     placeId = placeId,
     name = name,
-    formattedAddress = formattedAddress,
+    formattedAddress = formattedAddress.take(400),
     point = GeoPoint(
         latitude = point.latitude.coerceIn(-90.0, 90.0),
         longitude = point.longitude.coerceIn(-180.0, 180.0),
@@ -1027,7 +1031,7 @@ internal fun ItineraryStopDto.toDomain(): ItineraryStop = ItineraryStop(
     arrivalTime = arrivalTime,
     departureTime = departureTime,
     openingHours = openingHours,
-    formattedAddress = formattedAddress,
+    formattedAddress = formattedAddress.take(400),
 )
 
 internal fun ItineraryLegDto.toDomain(): ItineraryLeg = ItineraryLeg(
@@ -1068,7 +1072,7 @@ internal fun mapGuide(dto: GuideResponseDto): TourGuide = TourGuide(
 internal fun GuideDestinationDto.toDomain(): GuideDestination = GuideDestination(
     placeId = placeId,
     name = name,
-    formattedAddress = formattedAddress,
+    formattedAddress = formattedAddress.take(400),
     point = GeoPoint(
         latitude = point.latitude.coerceIn(-90.0, 90.0),
         longitude = point.longitude.coerceIn(-180.0, 180.0),
@@ -1086,7 +1090,7 @@ internal fun GuideDestination.toPlaceDto(): GuidePlaceDto = GuidePlaceDto(
     point = GeoPointDto(point.latitude, point.longitude),
     // A claimed destination is sent as claimed, so the backend does not re-stamp it.
     origin = if (isProviderVerified) "provider" else "claimed",
-    formattedAddress = formattedAddress,
+    formattedAddress = formattedAddress.take(400),
     openingHours = openingHours,
     categories = categories,
 )
@@ -1127,13 +1131,15 @@ internal fun mapQuest(dto: QuestDto): Quest = Quest(
     },
     estimatedMinutes = dto.estimatedMinutes,
     providerDestination = dto.providerDestination?.let { place ->
-        Place(
-            id = place.placeId,
-            name = place.name,
-            formattedAddress = place.formattedAddress,
-            point = GeoPoint(place.point.latitude, place.point.longitude),
-            category = PlaceCategory.fromGeoapifyString(place.categories.firstOrNull()),
-        )
+        place.point?.let { pt ->
+            Place(
+                id = place.placeId,
+                name = place.name,
+                formattedAddress = place.formattedAddress,
+                point = GeoPoint(pt.latitude, pt.longitude),
+                category = PlaceCategory.fromGeoapifyString(place.categories.firstOrNull()),
+            )
+        }
     },
 )
 

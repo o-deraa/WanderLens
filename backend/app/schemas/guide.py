@@ -40,7 +40,7 @@ class GuidePlaceInput(BaseModel):
     point: GeoPoint
     #: ``provider`` when the id came from a provider result on this device.
     origin: PlaceOrigin = "provider"
-    formatted_address: Annotated[str, Field(max_length=300)] = ""
+    formatted_address: Annotated[str, Field(max_length=400)] = ""
     #: Provider facts the app already holds; used verbatim, never re-invented.
     opening_hours: str | None = None
     categories: Annotated[list[str], Field(max_length=10)] = []
@@ -80,6 +80,13 @@ class NarrationSection(BaseModel):
     title: Annotated[str, Field(max_length=120)] = ""
     text: Annotated[str, Field(max_length=1200)] = ""
 
+    @field_validator("title", "text", mode="before")
+    @classmethod
+    def _coerce_and_cap(cls, value: Any, info: Any) -> Any:
+        text = "" if value is None else str(value)
+        cap = 120 if info.field_name == "title" else 1200
+        return text[:cap]
+
 class GuideBody(BaseModel):
     """Everything the model contributes. All of it is explanation, not provider fact.
 
@@ -98,13 +105,18 @@ class GuideBody(BaseModel):
 
     @field_validator("introduction", "history_and_culture", mode="before")
     @classmethod
-    def _text_as_string(cls, value: Any) -> Any:
+    def _text_as_string(cls, value: Any, info: Any) -> Any:
         """Accept a list of sentences where one paragraph was asked for."""
-        if isinstance(value, list):
-            return " ".join(str(item) for item in value)
-        if isinstance(value, dict):
-            return " ".join(str(item) for item in value.values())
-        return value
+        if value is None:
+            text: Any = ""
+        elif isinstance(value, list):
+            text = " ".join(str(item) for item in value)
+        elif isinstance(value, dict):
+            text = " ".join(str(item) for item in value.values())
+        else:
+            text = value
+        cap = 800 if info.field_name == "introduction" else 1500
+        return text[:cap] if isinstance(text, str) else text
 
     @field_validator("characteristics", "things_to_observe", "practical_tips", mode="before")
     @classmethod
@@ -137,7 +149,7 @@ class GuideDestination(BaseModel):
 
     place_id: str = ""
     name: Annotated[str, Field(max_length=200)] = ""
-    formatted_address: Annotated[str, Field(max_length=300)] = ""
+    formatted_address: Annotated[str, Field(max_length=400)] = ""
     point: GeoPoint
     categories: Annotated[list[str], Field(max_length=10)] = []
     #: Only when the provider returned hours for this place.
@@ -182,11 +194,15 @@ class GuideAnswer(BaseModel):
     @field_validator("answer", mode="before")
     @classmethod
     def _answer_as_string(cls, value: Any) -> Any:
+        if value is None:
+            return ""
         if isinstance(value, list):
-            return " ".join(str(item) for item in value)
-        if isinstance(value, dict):
-            return " ".join(str(item) for item in value.values())
-        return value
+            text: Any = " ".join(str(item) for item in value)
+        elif isinstance(value, dict):
+            text = " ".join(str(item) for item in value.values())
+        else:
+            text = value
+        return text[:1200] if isinstance(text, str) else text
 
     @field_validator("based_on", "limitations", mode="before")
     @classmethod

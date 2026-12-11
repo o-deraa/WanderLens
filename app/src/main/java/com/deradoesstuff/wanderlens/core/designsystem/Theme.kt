@@ -3,12 +3,14 @@ package com.deradoesstuff.wanderlens.core.designsystem
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
@@ -28,15 +30,16 @@ import com.deradoesstuff.wanderlens.R
  */
 private object Neutral {
     val N0 = Color(0xFFFFFFFF)
-    val N50 = Color(0xFFF7F7F7)
-    val N75 = Color(0xFFF2F2F2)
-    val N100 = Color(0xFFEBEBEB)
-    val N300 = Color(0xFFB0B0B0)
+    val N50 = Color(0xFFF5F5F5)
+    val N75 = Color(0xFFEFEFEF)
+    val N100 = Color(0xFFE5E5E5)
+    val N200 = Color(0xFFDCDCDC)
+    val N300 = Color(0xFFB5B5B5)
     val N400 = Color(0xFF8A8A8A)
-    val N600 = Color(0xFF6A6A6A)
+    val N600 = Color(0xFF636363)
     val N700 = Color(0xFF3A3A3A)
     val N800 = Color(0xFF2C2C2C)
-    val N850 = Color(0xFF222222)
+    val N850 = Color(0xFF1A1A1A)
     val N900 = Color(0xFF1B1B1B)
     val N950 = Color(0xFF121212)
 }
@@ -60,14 +63,14 @@ private val LightColors = lightColorScheme(
     onSurface = Neutral.N850,
     surfaceVariant = Neutral.N75,
     onSurfaceVariant = Neutral.N600,
-    surfaceTint = Neutral.N850,
+    surfaceTint = Color.Transparent,
     surfaceContainerLowest = Neutral.N0,
-    surfaceContainerLow = Neutral.N0,
-    surfaceContainer = Neutral.N50,
-    surfaceContainerHigh = Neutral.N75,
-    surfaceContainerHighest = Neutral.N100,
+    surfaceContainerLow = Neutral.N50,
+    surfaceContainer = Neutral.N75,
+    surfaceContainerHigh = Neutral.N100,
+    surfaceContainerHighest = Neutral.N200,
     outline = Neutral.N300,
-    outlineVariant = Neutral.N100,
+    outlineVariant = Neutral.N200,
     inverseSurface = Neutral.N850,
     inverseOnSurface = Neutral.N0,
     inversePrimary = Neutral.N0,
@@ -92,14 +95,14 @@ private val DarkColors = darkColorScheme(
     onSurface = Neutral.N50,
     surfaceVariant = Neutral.N800,
     onSurfaceVariant = Neutral.N300,
-    surfaceTint = Neutral.N0,
+    surfaceTint = Color.Transparent,
     surfaceContainerLowest = Neutral.N950,
-    surfaceContainerLow = Neutral.N950,
-    surfaceContainer = Neutral.N900,
+    surfaceContainerLow = Color(0xFF1A1A1A),
+    surfaceContainer = Color(0xFF222222),
     surfaceContainerHigh = Neutral.N800,
     surfaceContainerHighest = Neutral.N700,
-    outline = Neutral.N400,
-    outlineVariant = Neutral.N800,
+    outline = Color(0xFF5A5A5A),
+    outlineVariant = Color(0xFF333333),
     inverseSurface = Neutral.N50,
     inverseOnSurface = Neutral.N850,
     inversePrimary = Neutral.N850,
@@ -155,6 +158,19 @@ val WanderLensShapes = Shapes(
     extraLarge = RoundedCornerShape(24.dp),
 )
 
+/** User-selectable theme preference persisted locally on device. */
+enum class AppThemeMode(val wire: String, val label: String) {
+    SYSTEM("system", "System"),
+    LIGHT("light", "Light"),
+    DARK("dark", "Dark"),
+    ;
+
+    companion object {
+        fun fromWire(raw: String?): AppThemeMode =
+            entries.firstOrNull { it.wire.equals(raw, ignoreCase = true) } ?: SYSTEM
+    }
+}
+
 @Composable
 fun WanderLensTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     val colors: ColorScheme = if (dark) DarkColors else LightColors
@@ -162,6 +178,11 @@ fun WanderLensTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable 
         colorScheme = colors,
         typography = WanderLensTypography,
         shapes = WanderLensShapes,
-        content = content,
-    )
+    ) {
+        // MaterialTheme alone does not set LocalContentColor; providing onBackground here
+        // ensures plain Text/Icon inside Box/Column always adapts dynamically to light/dark mode.
+        CompositionLocalProvider(LocalContentColor provides colors.onBackground) {
+            content()
+        }
+    }
 }

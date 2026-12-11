@@ -3,6 +3,7 @@ package com.deradoesstuff.wanderlens.feature.lens
 import android.content.Context
 import android.net.Uri
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -35,6 +36,8 @@ open class LensImageStore(
             val result = ImageProcessing.process(raw, processed)
             if (result == null) processed.delete()
             result
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             // A picked file can disappear between selection and read; that is not a crash.
             null

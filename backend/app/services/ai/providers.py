@@ -37,9 +37,12 @@ def build_router(settings: Settings, store: QuotaStore | None = None) -> Provide
         "gemini": build_gemini_service,
         "groq": build_groq_service,
     }
-    primary = services[primary_name](settings)
+    # ProviderRouter owns retry and fallback policy, so disable stacked SDK retries
+    # on routed providers.
+    routed_settings = settings.model_copy(update={"ai_max_retries": 0})
+    primary = services[primary_name](routed_settings)
     fallback = (
-        services[fallback_name](settings)
+        services[fallback_name](routed_settings)
         if settings.ai_fallback_enabled and fallback_name != primary_name
         else None
     )

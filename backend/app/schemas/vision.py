@@ -59,6 +59,11 @@ class _Bounded(BaseModel):
         field = cls.model_fields.get(info.field_name)
         if field is None:
             return value
+        if value is None:
+            if "list[" in str(field.annotation):
+                return []
+            if field.default == "":
+                return ""
         marker = next(iter(field.metadata), None)
         length = getattr(marker, "max_length", None)
         if isinstance(value, str) and length is not None and len(value) > length:

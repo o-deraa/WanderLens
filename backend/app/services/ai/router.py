@@ -134,8 +134,20 @@ class ProviderRouter:
         self._daily_token_budget = daily_token_budget
         self._primary_name = primary_name
         self._fallback_name = fallback_name
-        #: Metadata for the most recent call (read by the HTTP layer).
-        self.last_route: RouteMetadata | None = None
+        #: Per-request metadata for the most recent call (read by the HTTP layer).
+        self._last_route_var: ContextVar[RouteMetadata | None] = ContextVar(
+            f"ai_last_route_{id(self)}", default=None
+        )
+        self._last_route: RouteMetadata | None = None
+
+    @property
+    def last_route(self) -> RouteMetadata | None:
+        return self._last_route_var.get() or self._last_route
+
+    @last_route.setter
+    def last_route(self, value: RouteMetadata | None) -> None:
+        self._last_route_var.set(value)
+        self._last_route = value
 
     # ------------------------------------------------------------- properties
     @property
@@ -180,6 +192,7 @@ class ProviderRouter:
         """
         budget_token = _SWITCH_BUDGET.set(1)
         pinned_token = _PINNED_PROVIDER.set(None)
+        self._last_route_var.set(None)
         try:
             yield self
         finally:
@@ -235,7 +248,7 @@ class ProviderRouter:
         for index, (name, service) in enumerate(candidates):
             attempts.append(name)
 
-            if not self._has_capacity(name):
+            if not self._has_capacity(name, capability):
                 logger.info("%s skipped: daily budget exhausted", name)
                 # Overwrite, not `or`: the terminal error should describe the last
                 # candidate considered, otherwise the user is told the wrong provider is
@@ -272,7 +285,8 @@ class ProviderRouter:
             try:
                 result = await self._call_with_retry(name, service, operation, capability)
             except ApiError as error:
-                self._record_failure(name, error)
+                if _is_circuit_failure(error):
+                    self._record_failure(name, error)
                 await self._release(name, slot)
                 last_error = error
                 if not is_fallback_eligible(error):
@@ -313,11 +327,16 @@ class ProviderRouter:
 
     def _candidate_chain(self, capability: Capability) -> list[tuple[str, Any]]:
         chain: list[tuple[str, Any]] = []
-        if self._primary is not None and supports(self._primary_name, capability):
+        if (
+            self._primary is not None
+            and bool(getattr(self._primary, "available", True))
+            and supports(self._primary_name, capability)
+        ):
             chain.append((self._primary_name, self._primary))
         if (
             self.fallback_enabled
             and self._fallback is not None
+            and bool(getattr(self._fallback, "available", True))
             and supports(self._fallback_name, capability)
         ):
             chain.append((self._fallback_name, self._fallback))
@@ -341,7 +360,9 @@ class ProviderRouter:
                 raise
             logger.info("%s transient failure (%s); one retry", name, error.code)
             self._record_request(name, service, capability)
-            return await operation(service)
+            result = await operation(service)
+            self._record_tokens(name, service, result, capability)
+            return result
         else:
             self._record_tokens(name, service, result, capability)
             return result
@@ -360,14 +381,18 @@ class ProviderRouter:
         return str(getattr(service, "model_name", "unknown"))
 
     # ------------------------------------------------------------ quota guards
-    def _has_capacity(self, provider: str) -> bool:
-        if self._store is None:
+    def _has_capacity(self, provider: str, capability: Capability = Capability.TEXT) -> bool:
+        if self._store is None or provider != self._fallback_name:
             return True
-        if self._daily_request_budget is None or provider != self._fallback_name:
+        if self._daily_request_budget is None and self._daily_token_budget is None:
             return True
-        model = str(getattr(self._fallback, "model_name", ""))
+        model = self._model_of(self._fallback, capability)
         usage = self._store.usage(provider, model)
-        return usage.requests < self._daily_request_budget
+        if self._daily_request_budget is not None and usage.requests >= self._daily_request_budget:
+            return False
+        if self._daily_token_budget is not None and usage.tokens >= self._daily_token_budget:
+            return False
+        return True
 
     def _record_request(
         self, provider: str, service: Any, capability: Capability = Capability.TEXT
@@ -477,6 +502,9 @@ class ProviderRouter:
             if self._store is not None:
                 usage = self._store.usage(name, entry["model"])
                 entry["usage"] = usage.as_dict()
+                vision_model = getattr(service, "vision_model_name", None)
+                if vision_model and vision_model != entry["model"]:
+                    entry["vision_usage"] = self._store.usage(name, str(vision_model)).as_dict()
                 budget = (
                     self._daily_request_budget if name == self._fallback_name else None
                 )
@@ -500,3 +528,13 @@ class ProviderRouter:
 def _is_transient(error: ApiError) -> bool:
     """Transient = worth exactly one more attempt at the same provider."""
     return error.code in (ErrorCode.AI_PROVIDER_ERROR, ErrorCode.AI_TIMEOUT)
+
+
+def _is_circuit_failure(error: ApiError) -> bool:
+    """Only transient/quota/availability faults should trip a provider circuit."""
+    return error.code in {
+        ErrorCode.AI_PROVIDER_ERROR,
+        ErrorCode.AI_TIMEOUT,
+        ErrorCode.AI_QUOTA_EXCEEDED,
+        ErrorCode.AI_UNAVAILABLE,
+    }

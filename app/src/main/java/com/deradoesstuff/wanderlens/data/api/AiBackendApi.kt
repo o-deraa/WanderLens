@@ -89,7 +89,7 @@ interface AiBackendApi {
     @Multipart
     @POST("api/v1/ai/vision/follow-up")
     suspend fun visionFollowUp(
-        @Part("image") image: RequestBody,
+        @Part image: MultipartBody.Part,
         @Part("question") question: RequestBody,
         @Part("mode") mode: RequestBody,
         @Part("history") history: RequestBody?,

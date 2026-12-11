@@ -55,9 +55,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.deradoesstuff.wanderlens.BuildConfig
 import com.deradoesstuff.wanderlens.core.designsystem.FeatureScreen
+import com.deradoesstuff.wanderlens.core.designsystem.AppThemeMode
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutEmptyState
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
+import com.deradoesstuff.wanderlens.core.designsystem.TactileMotion
 import com.deradoesstuff.wanderlens.core.designsystem.WanderLensIcons
+import com.deradoesstuff.wanderlens.core.designsystem.rememberTactileFeedback
 import com.deradoesstuff.wanderlens.core.location.LocationUpdate
 import com.deradoesstuff.wanderlens.core.prefs.UserPrefs
 import com.deradoesstuff.wanderlens.data.api.AuthClientFactory
@@ -83,6 +86,7 @@ import com.deradoesstuff.wanderlens.domain.model.GuideDestination
 import com.deradoesstuff.wanderlens.domain.model.GuidePlaceOrigin
 import com.deradoesstuff.wanderlens.domain.model.Place
 import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
+import com.deradoesstuff.wanderlens.domain.model.QuestCategory
 import com.deradoesstuff.wanderlens.domain.model.SavedPlace
 import com.deradoesstuff.wanderlens.domain.model.TravelerProfile
 import com.deradoesstuff.wanderlens.feature.explore.ExploreScreen
@@ -104,15 +108,20 @@ import com.deradoesstuff.wanderlens.feature.quest.QuestScreen
 import com.deradoesstuff.wanderlens.feature.quest.QuestViewModel
 import com.deradoesstuff.wanderlens.feature.trips.TripsScreen
 import com.deradoesstuff.wanderlens.feature.trips.TripsViewModel
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun WanderLensApp() {
+fun WanderLensApp(
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    onThemeModeChange: (AppThemeMode) -> Unit = {},
+) {
     val appContext = LocalContext.current.applicationContext
     val session = remember { AppSession.get(appContext) }
     // Recreated per workspace, so no screen can read another account's records.
@@ -163,6 +172,8 @@ fun WanderLensApp() {
                     offline = false,
                     onSignOut = {}, // Guest mode has no session to revoke.
                     onChangePassword = { guestMode = false },
+                    themeMode = themeMode,
+                    onThemeModeChange = onThemeModeChange,
                 )
             }
 
@@ -179,6 +190,8 @@ fun WanderLensApp() {
                     releaseWorkspace()
                 },
                 onChangePassword = { authViewModel.showChangePassword() },
+                themeMode = themeMode,
+                onThemeModeChange = onThemeModeChange,
             )
     }
 }
@@ -199,6 +212,8 @@ private fun WorkspaceGate(
     offline: Boolean,
     onSignOut: () -> Unit,
     onChangePassword: () -> Unit,
+    themeMode: AppThemeMode,
+    onThemeModeChange: (AppThemeMode) -> Unit,
 ) {
     val workspace = if (account != null) {
         Workspace.of(account.workspaceId)
@@ -218,6 +233,8 @@ private fun WorkspaceGate(
                 offline = offline,
                 onSignOut = onSignOut,
                 onChangePassword = onChangePassword,
+                themeMode = themeMode,
+                onThemeModeChange = onThemeModeChange,
             )
         }
     }
@@ -240,6 +257,8 @@ private fun WanderLensWorkspace(
     offline: Boolean,
     onSignOut: () -> Unit,
     onChangePassword: () -> Unit,
+    themeMode: AppThemeMode,
+    onThemeModeChange: (AppThemeMode) -> Unit,
 ) {
     val nav = rememberNavController()
     val scope = rememberCoroutineScope()
@@ -322,7 +341,7 @@ private fun WanderLensWorkspace(
                         .let { (it as LocationUpdate.Fix).location.point }
                 }
             },
-            narrator = remember { GuideSpeaker(appContext) },
+            narratorFactory = { GuideSpeaker(appContext) },
         ),
     )
     // First-run onboarding and local preferences. Nothing here leaves the device.
@@ -339,12 +358,23 @@ private fun WanderLensWorkspace(
             ),
             locationFix = {
                 val provider = FusedLocationProviderImpl(appContext)
+                var latest: LocatedFix? = null
                 withTimeoutOrNull(5.seconds) {
                     provider.locationUpdates()
-                        .first { it is LocationUpdate.Fix }
-                        .let { (it as LocationUpdate.Fix).location }
-                        .let { LocatedFix(it.point, it.accuracyMeters, it.timestampMillis) }
-                }
+                        .filterIsInstance<LocationUpdate.Fix>()
+                        .map {
+                            LocatedFix(
+                                it.location.point,
+                                it.location.accuracyMeters,
+                                it.location.timestampMillis,
+                            )
+                        }
+                        .onEach { latest = it }
+                        .first { fix ->
+                            (System.currentTimeMillis() - fix.timestampMillis) <= 60_000L &&
+                                fix.accuracyMeters <= 50f
+                        }
+                } ?: latest
             },
             itineraryStops = { planner.trip.value.draft.places.map { it.displayTitle } },
             initialInterests = prefs.interests,
@@ -354,9 +384,20 @@ private fun WanderLensWorkspace(
         ),
     )
 
+    var lastProfileInterests by remember { mutableStateOf<List<QuestCategory>?>(null) }
     LaunchedEffect(travelerProfile.isConfigured, travelerProfile.interests) {
-        if (travelerProfile.isConfigured) {
+        if (!travelerProfile.isConfigured) {
+            lastProfileInterests = null
+            return@LaunchedEffect
+        }
+        val prev = lastProfileInterests
+        lastProfileInterests = travelerProfile.interests
+        val changedInProfile = prev != null && prev != travelerProfile.interests
+        if (travelerProfile.interests.isNotEmpty() &&
+            (changedInProfile || questViewModel.state.value.interests.isEmpty())
+        ) {
             questViewModel.setInterests(travelerProfile.interests)
+            prefs.interests = travelerProfile.interests.toSet()
         }
     }
 
@@ -385,6 +426,7 @@ private fun WanderLensWorkspace(
             journal = journal,
             quests = questRepository,
             reset = localReset,
+            onProfileReset = { prefs.clearProfile() },
         ),
     )
 
@@ -416,7 +458,8 @@ private fun WanderLensWorkspace(
                 questViewModel.setInterests(bounded)
                 if (bounded.isNotEmpty()) {
                     scope.launch {
-                        profileStore.save(travelerProfile.copy(interests = bounded.toList()))
+                        val currentProfile = profileStore.observeProfile().first()
+                        profileStore.save(currentProfile.copy(interests = bounded.toList()))
                     }
                 }
                 onboarded = true
@@ -460,6 +503,7 @@ private fun WanderLensWorkspace(
         },
         bottomBar = {
             if (selected in Destination.tabs) {
+                val haptics = rememberTactileFeedback()
                 Column {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     NavigationBar(
@@ -477,16 +521,19 @@ private fun WanderLensWorkspace(
                         Destination.tabs.forEach { d ->
                             val isSelected = selected == d
                             val iconScale by animateFloatAsState(
-                                targetValue = if (isSelected) 1.12f else 1f,
-                                animationSpec = spring(
-                                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                                    stiffness = Spring.StiffnessMedium,
-                                ),
+                                targetValue = if (isSelected) 1.15f else 1f,
+                                animationSpec = TactileMotion.popSpring(),
                                 label = "nav-icon-scale-${d.route}",
+                            )
+                            val iconLift by animateFloatAsState(
+                                targetValue = if (isSelected) -3f else 0f,
+                                animationSpec = TactileMotion.snappySpring(),
+                                label = "nav-icon-lift-${d.route}",
                             )
                             NavigationBarItem(
                                 selected = isSelected,
                                 onClick = {
+                                    haptics.tick()
                                     nav.navigate(d.route) {
                                         popUpTo(nav.graph.findStartDestination().id) { saveState = true }
                                         launchSingleTop = true
@@ -507,6 +554,7 @@ private fun WanderLensWorkspace(
                                         modifier = Modifier.graphicsLayer {
                                             scaleX = iconScale
                                             scaleY = iconScale
+                                            translationY = iconLift
                                         },
                                     )
                                 },
@@ -777,6 +825,8 @@ private fun WanderLensWorkspace(
                 // P9.9: local traveler profile with statistics derived from real records.
                 TravelerProfileScreen(
                     viewModel = profileViewModel,
+                    themeMode = themeMode,
+                    onThemeModeChange = onThemeModeChange,
                     onOpenAchievements = {
                         // Achievements live on the Quest tab; jump there rather than duplicate it.
                         openTab(Destination.QUEST)

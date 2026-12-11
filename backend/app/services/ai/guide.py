@@ -93,13 +93,15 @@ class GuideService:
         if not isinstance(guide, GuideBody):  # pragma: no cover - defensive
             raise ApiError(502, ErrorCode.AI_SCHEMA_VIOLATION, _STRUCTURED_FAILURE)
 
-        sources = [
-            SourceAttribution(
-                provider="geoapify",
-                detail="provider place record",
-                attribution=GEOAPIFY_ATTRIBUTION,
+        sources: list[SourceAttribution] = []
+        if destination.origin == "provider":
+            sources.append(
+                SourceAttribution(
+                    provider="geoapify",
+                    detail="provider place record",
+                    attribution=GEOAPIFY_ATTRIBUTION,
+                )
             )
-        ]
         limitations = [EXPLANATION_LIMITATION]
         if destination.opening_hours is None:
             limitations.append(

@@ -4,10 +4,8 @@
 # signatures at import time, and postponed evaluation makes pydantic resolve the
 # `Annotated[..., Depends(...)]` aliases as query parameters.
 
-from typing import Annotated
-
-import base64
 import json
+from typing import Annotated
 
 from fastapi import APIRouter, File, Form, Request, UploadFile
 
@@ -370,7 +368,7 @@ async def ai_vision_follow_up(
     service: AiServiceDep,
     configured: AiConfiguredDep,
     provider_router: ProviderRouterDep,
-    image: Annotated[str, Form()],
+    image: Annotated[UploadFile, File(description="JPEG, PNG or WebP; max 2 MiB")],
     question: Annotated[str, Form(min_length=1, max_length=MAX_QUESTION_CHARS)],
     mode: Annotated[AnalysisMode, Form()] = "auto",
     history: Annotated[str | None, Form()] = None,
@@ -384,13 +382,14 @@ async def ai_vision_follow_up(
         raise ApiError(503, ErrorCode.AI_UNAVAILABLE, _UNAVAILABLE_REASON)
 
     parsed_history = _parse_history(history)
-    data = base64.b64decode(image)
+    # Read with a hard ceiling: never buffer an unbounded upload into memory.
+    data = await image.read(MAX_IMAGE_BYTES + 1)
     analyser = VisionService(ai_service=service)
 
     async with _scope(provider_router):
         answer, provider, fallback_used = await analyser.follow_up(
             data=data,
-            content_type="image/jpeg",
+            content_type=image.content_type,
             question=question,
             history=parsed_history,
             mode=mode,
@@ -489,6 +488,7 @@ async def ai_grounded(
     configured: AiConfiguredDep,
     settings: SettingsDep,
     geoapify: GeoapifyDep,
+    provider_router: ProviderRouterDep,
 ) -> GroundedChatResponse:
     if not configured:
         raise ApiError(503, ErrorCode.AI_UNAVAILABLE, _UNAVAILABLE_REASON)
@@ -502,7 +502,26 @@ async def ai_grounded(
         max_results=settings.geoapify_max_results,
         max_waypoints=settings.geoapify_max_waypoints,
     )
-    return await orchestrator.run(payload, request_id=request_id_of(request))
+    async with _scope(provider_router):
+        response = await orchestrator.run(payload, request_id=request_id_of(request))
+
+    provider, model, fallback_used = _route_metadata(provider_router)
+    if provider_router is None and not model:
+        return response
+    updated_sources = [
+        source.model_copy(update={"provider": provider})
+        if source.provider == "gemini" and provider in {"gemini", "groq"}
+        else source
+        for source in response.sources
+    ]
+    return response.model_copy(
+        update={
+            "provider": provider or "gemini",
+            "model": model or response.model,
+            "fallback_used": fallback_used,
+            "sources": updated_sources,
+        }
+    )
 
 
 @router.post(

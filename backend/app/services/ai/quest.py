@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import logging
 import uuid
+from typing import Annotated
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -74,10 +75,31 @@ _MAX_DESTINATION_LOOKUPS = 5
 _DESTINATION_CANDIDATES = 3
 
 
+class _GeneratedObjective(BaseModel):
+    """Gemini/Groq-safe objective schema (no ``| None`` unions)."""
+
+    id: Annotated[str, Field(min_length=1, max_length=100)] = "obj_1"
+    description: Annotated[str, Field(min_length=1, max_length=500)]
+    validation_type: str = "gps_check_in"
+    target_place_name: str = ""
+
+
+class _GeneratedQuest(BaseModel):
+    """Gemini/Groq-safe quest schema (no ``| None`` unions or nested provider models)."""
+
+    id: Annotated[str, Field(min_length=1, max_length=100)] = "quest_1"
+    title: Annotated[str, Field(min_length=1, max_length=200)]
+    description: Annotated[str, Field(min_length=1, max_length=1000)]
+    category: str = "exploration"
+    difficulty: str = "normal"
+    objectives: list[_GeneratedObjective] = Field(default_factory=list)
+    estimated_minutes: Annotated[int, Field(ge=1, le=480)] = 30
+
+
 class _QuestListBody(BaseModel):
     """Structured response wrapper. Coerces model drift instead of rejecting the batch."""
 
-    quests: list[QuestSchema] = Field(default_factory=list, max_length=5)
+    quests: list[_GeneratedQuest] = Field(default_factory=list, max_length=5)
 
     @field_validator("quests", mode="before")
     @classmethod
@@ -104,7 +126,6 @@ class _QuestListBody(BaseModel):
                     "difficulty": difficulty if difficulty in _DIFFICULTIES else "normal",
                     "estimated_minutes": _positive_int(item.get("estimated_minutes"), 30),
                     "objectives": _coerce_objectives(item.get("objectives")),
-                    "provider_destination": None,
                 }
             )
         return normalised
@@ -151,10 +172,7 @@ def _coerce_objectives(value: object) -> list[dict[str, object]]:
                 "validation_type": (
                     validation if validation in _VALIDATION_TYPES else "gps_check_in"
                 ),
-                "target_place_name": item.get("target_place_name"),
-                # Never the model's coordinates. A real point only ever comes from a
-                # provider record, attached later by _attach_destinations.
-                "target_point": None,
+                "target_place_name": str(item.get("target_place_name") or "").strip(),
             }
         )
     return objectives
@@ -246,7 +264,7 @@ class QuestService:
         )
 
     async def _attach_destinations(
-        self, quests: list[QuestSchema], request: QuestGenerationRequest
+        self, quests: list[_GeneratedQuest], request: QuestGenerationRequest
     ) -> tuple[list[QuestSchema], list[str]]:
         """Give every objective a real provider record, or downgrade it honestly.
 
@@ -270,7 +288,7 @@ class QuestService:
             objectives: list[QuestObjectiveSchema] = []
             destination = None
             source = quest.objectives[:3] or [
-                QuestObjectiveSchema(
+                _GeneratedObjective(
                     id=f"{quest.id}_obj_1",
                     description="Visit the destination and complete the activity",
                     validation_type=(
@@ -284,6 +302,7 @@ class QuestService:
             for objective in source:
                 name = (objective.target_place_name or "").strip()
                 point = None
+                record = None
                 if name and can_resolve:
                     if name not in resolved and lookups < _MAX_DESTINATION_LOOKUPS:
                         lookups += 1
@@ -300,26 +319,30 @@ class QuestService:
                     validation = "self_reported"
 
                 objectives.append(
-                    objective.model_copy(
-                        update={
-                            "validation_type": validation,
-                            "target_point": point,
-                            # Only a provider record may name the target.
-                            "target_place_name": (
-                                getattr(destination, "name", None) or None
-                                if point is not None
-                                else None
-                            ),
-                        }
+                    QuestObjectiveSchema(
+                        id=objective.id,
+                        description=objective.description,
+                        validation_type=validation,  # type: ignore[arg-type]
+                        target_point=point,
+                        # Only a provider record may name the target.
+                        target_place_name=(
+                            getattr(record, "name", None) or None
+                            if point is not None
+                            else None
+                        ),
                     )
                 )
 
             normalised.append(
-                quest.model_copy(
-                    update={
-                        "objectives": objectives,
-                        "provider_destination": destination,
-                    }
+                QuestSchema(
+                    id=quest.id,
+                    title=quest.title,
+                    description=quest.description,
+                    category=quest.category,  # type: ignore[arg-type]
+                    difficulty=quest.difficulty,  # type: ignore[arg-type]
+                    estimated_minutes=quest.estimated_minutes,
+                    objectives=objectives,
+                    provider_destination=destination,  # type: ignore[arg-type]
                 )
             )
 

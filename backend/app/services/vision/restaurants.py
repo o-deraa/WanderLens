@@ -12,14 +12,14 @@ import logging
 
 from app.core.errors import ApiError, ErrorCode
 from app.schemas.grounded import SourceAttribution
-from app.schemas.recommendations import IntentBasedRecommendationRequest
+from app.schemas.recommendations import IntentBasedRecommendationRequest, PlaceRecommendation
 from app.schemas.vision_features import (
     NearbyRestaurantItem,
     NearbyRestaurantRequest,
     NearbyRestaurantResponse,
 )
 from app.services.ai.recommend import RecommendationService
-from app.services.geoapify.models import GeoPoint, VerifiedPlace
+from app.services.geoapify.models import GeoPoint
 
 logger = logging.getLogger(__name__)
 
@@ -85,18 +85,17 @@ class RestaurantFinder:
             limitations=[DISH_CLAIM_LIMITATION, *result.limitations],
         )
 
-def _item(rec: object, location: GeoPoint | None) -> NearbyRestaurantItem:
+def _item(rec: PlaceRecommendation, location: GeoPoint | None) -> NearbyRestaurantItem:
     """Map an explore recommendation to a restaurant item, keeping provider facts only."""
-    place: VerifiedPlace = rec.place  # type: ignore[attr-defined]
-    verified = rec.verified  # type: ignore[attr-defined]
-    distance = None
+    verified = rec.verified
+    distance = rec.distance_meters
     if location is not None:
-        distance = _distance_meters(location, place.point)
+        distance = _distance_meters(location, rec.point)
     return NearbyRestaurantItem(
-        place_id=place.place_id,
-        name=place.name or place.formatted_address or "",
+        place_id=rec.place_id,
+        name=rec.name or verified.formatted_address or "",
         formatted_address=verified.formatted_address,
-        point=place.point,
+        point=rec.point,
         categories=list(verified.categories),
         distance_meters=distance,
         # Always false: the provider never states a menu.

@@ -10,6 +10,7 @@ import com.deradoesstuff.wanderlens.domain.model.RouteWaypoint
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.repository.RoutingRepository
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.serialization.SerializationException
 import retrofit2.HttpException
@@ -27,6 +28,9 @@ class GeoapifyRoutingRepository(
         waypoints: List<RouteWaypoint>,
         mode: TravelMode,
     ): GeocodingResult<Route> {
+        if (!mode.routable) {
+            return GeocodingResult.Error(GeocodingError.Unknown("Public transit routing is not available here."))
+        }
         if (waypoints.size < 2) {
             return GeocodingResult.Error(GeocodingError.Unknown("At least two waypoints are required for routing."))
         }
@@ -62,6 +66,8 @@ class GeoapifyRoutingRepository(
             GeocodingResult.Error(GeocodingError.NetworkError(e.message ?: "Network error"))
         } catch (e: SerializationException) {
             GeocodingResult.Error(GeocodingError.MalformedResponse(e.message ?: "Invalid JSON"))
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             GeocodingResult.Error(GeocodingError.Unknown(e.message ?: "Unexpected error"))
         }

@@ -1,5 +1,6 @@
 package com.deradoesstuff.wanderlens.feature.onboarding
 
+import androidx.activity.compose.BackHandler
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,6 +22,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -56,6 +58,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,6 +90,13 @@ import com.deradoesstuff.wanderlens.domain.model.QuestCategory
 import com.deradoesstuff.wanderlens.feature.quest.QuestViewModel
 import kotlinx.coroutines.delay
 
+private val InterestSetSaver: Saver<Set<QuestCategory>, List<String>> = Saver(
+    save = { set -> set.map { it.name } },
+    restore = { names ->
+        names.mapNotNull { name -> QuestCategory.entries.firstOrNull { it.name == name } }.toSet()
+    },
+)
+
 /**
  * First-run flow from Figma frames 01–03: Welcome (photo), Interests, Location priming.
  *
@@ -101,10 +112,21 @@ fun OnboardingScreen(
     /** Shown as "I already have an account" on Welcome; null hides the link. */
     onSignIn: (() -> Unit)? = null,
 ) {
-    var step by remember { mutableIntStateOf(0) }
-    var interests by remember { mutableStateOf(emptySet<QuestCategory>()) }
+    var step by rememberSaveable { mutableIntStateOf(0) }
+    var interests by rememberSaveable(stateSaver = InterestSetSaver) {
+        mutableStateOf(emptySet<QuestCategory>())
+    }
 
-    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    BackHandler(enabled = step > 0) {
+        step = (step - 1).coerceAtLeast(0)
+    }
+
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+    ) {
+        Box(Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = step,
             transitionSpec = {
@@ -129,6 +151,7 @@ fun OnboardingScreen(
                 )
                 else -> LocationStep(onDone = { onFinish(interests) })
             }
+        }
         }
     }
 }

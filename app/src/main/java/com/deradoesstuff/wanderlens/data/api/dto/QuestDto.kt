@@ -14,7 +14,7 @@ import kotlinx.serialization.Serializable
 data class QuestPlaceDto(
     @SerialName("place_id") val placeId: String = "",
     @SerialName("name") val name: String = "",
-    @SerialName("point") val point: GeoPointDto,
+    @SerialName("point") val point: GeoPointDto? = null,
     @SerialName("origin") val origin: String = "provider",
     @SerialName("formatted_address") val formattedAddress: String = "",
     @SerialName("opening_hours") val openingHours: String? = null,

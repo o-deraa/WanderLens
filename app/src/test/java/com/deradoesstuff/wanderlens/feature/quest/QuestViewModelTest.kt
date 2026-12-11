@@ -476,4 +476,38 @@ class QuestViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf("history", "culture", "nature"), ai.lastInterests)
     }
+
+    @Test
+    fun `cancelled photo validation resets isSubmittingPhoto`() = runTest {
+        val ai = FakeAi(validation = AiResult.Failure(AiError.Cancelled))
+        val vm = viewModel(ai = ai)
+        advanceUntilIdle()
+
+        vm.submitPhoto(File("evidence.jpg"), photoQuest.id, "o1", "Photograph a stupa")
+        advanceUntilIdle()
+
+        assertFalse(vm.state.value.isSubmittingPhoto)
+    }
+
+    @Test
+    fun `concurrent rapid checkIn calls share active job without duplicate check-in`() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<LocatedFix?>()
+        var fixCalls = 0
+        val vm = viewModel(
+            fix = {
+                fixCalls++
+                gate.await()
+            },
+        )
+        advanceUntilIdle()
+        vm.acceptQuest(photoQuest.id)
+        advanceUntilIdle()
+
+        vm.checkIn(photoQuest.id, "o1")
+        vm.checkIn(photoQuest.id, "o1")
+        gate.complete(null)
+        advanceUntilIdle()
+
+        assertEquals(1, fixCalls)
+    }
 }

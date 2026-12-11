@@ -45,6 +45,32 @@ class UserPrefsTest {
         assertEquals(setOf(QuestCategory.NATURE), prefs.interests)
     }
 
+    @Test
+    fun `clearProfile resets name and interests while preserving onboarded flag`() {
+        val prefs = UserPrefs(InMemorySharedPreferences())
+        prefs.onboarded = true
+        prefs.displayName = "Sakti"
+        prefs.interests = setOf(QuestCategory.HISTORY, QuestCategory.NATURE)
+
+        prefs.clearProfile()
+
+        assertTrue(prefs.onboarded)
+        assertEquals(UserPrefs.DEFAULT_NAME, prefs.displayName)
+        assertTrue(prefs.interests.isEmpty())
+    }
+
+    @Test
+    fun `themeMode defaults to SYSTEM and persists Light or Dark`() {
+        val prefs = UserPrefs(InMemorySharedPreferences())
+        assertEquals(com.deradoesstuff.wanderlens.core.designsystem.AppThemeMode.SYSTEM, prefs.themeMode)
+
+        prefs.themeMode = com.deradoesstuff.wanderlens.core.designsystem.AppThemeMode.DARK
+        assertEquals(com.deradoesstuff.wanderlens.core.designsystem.AppThemeMode.DARK, prefs.themeMode)
+
+        prefs.themeMode = com.deradoesstuff.wanderlens.core.designsystem.AppThemeMode.LIGHT
+        assertEquals(com.deradoesstuff.wanderlens.core.designsystem.AppThemeMode.LIGHT, prefs.themeMode)
+    }
+
     private class InMemorySharedPreferences : SharedPreferences {
         private val data = mutableMapOf<String, Any?>()
 

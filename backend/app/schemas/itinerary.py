@@ -64,7 +64,7 @@ class ItineraryGenerationRequest(BaseModel):
     departure_time: Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")] | None = None
     available_minutes: Annotated[int, Field(gt=0, le=1440)] | None = None
     transport: TransportMode | None = None
-    budget_amount: Annotated[float, Field(ge=0)] | None = None
+    budget_amount: Annotated[float, Field(ge=0, allow_inf_nan=False)] | None = None
     budget_currency: Annotated[str, Field(min_length=3, max_length=3)] | None = None
     activities: Annotated[list[str], Field(max_length=10)] = []
     preferences: Annotated[list[str], Field(max_length=10)] = []

@@ -3,15 +3,17 @@ package com.deradoesstuff.wanderlens.feature.explore
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,17 +61,10 @@ fun NearbyDiscoveryContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             listOf(1000.0 to "1 km", 2000.0 to "2 km", 5000.0 to "5 km", 10000.0 to "10 km").forEach { (r, label) ->
-                val isSel = nearbyRadiusMeters == r
-                FilterChip(
-                    selected = isSel,
+                WanderLensChip(
+                    selected = nearbyRadiusMeters == r,
                     onClick = { onSetNearbyRadius(r) },
-                    label = { Text(label, style = MaterialTheme.typography.labelSmall) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        labelColor = MaterialTheme.colorScheme.onSurface,
-                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
+                    label = label,
                 )
             }
         }
@@ -82,24 +77,20 @@ fun NearbyDiscoveryContent(
             )
         } else {
             Text(
-                text = "Found ${nearbyPlaces.size} places:",
-                style = MaterialTheme.typography.labelMedium,
+                text = "A short walk away · ${nearbyPlaces.size} found",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
             )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                nearbyPlaces.forEach { place ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectPlace(place) }
-                            .padding(vertical = 6.dp, horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Default.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                        Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                            Text(place.displayTitle, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(place.displaySubtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
+            LazyRow(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(nearbyPlaces, key = { it.id }) { place ->
+                    PlacePhotoCard(
+                        place = place,
+                        onClick = { onSelectPlace(place) },
+                    )
                 }
             }
         }

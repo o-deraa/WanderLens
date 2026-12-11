@@ -56,8 +56,19 @@ class _LenientLists(BaseModel):
         if field is None:
             return value
         annotation = str(field.annotation)
+        marker = next(iter(field.metadata), None)
+        cap = getattr(marker, "max_length", None)
         if "list[" in annotation:
-            return _as_list(value)
+            if value is None:
+                return []
+            items = _as_list(value)
+            if isinstance(items, list) and cap is not None:
+                return items[:cap]
+            return items
+        if value is None and field.default == "":
+            return ""
+        if isinstance(value, str) and cap is not None and len(value) > cap:
+            return value[:cap]
         return value
 
 #: Requested analysis mode. ``auto`` lets the server pick from the detected subject.
@@ -139,11 +150,15 @@ class FollowUpAnswer(_LenientLists):
     @classmethod
     def _answer_as_string(cls, value: Any) -> Any:
         """Accept a list of sentences where one answer was asked for."""
+        if value is None:
+            return ""
         if isinstance(value, list):
-            return " ".join(str(item) for item in value)
-        if isinstance(value, dict):
-            return " ".join(str(item) for item in value.values())
-        return value
+            text = " ".join(str(item) for item in value)
+        elif isinstance(value, dict):
+            text = " ".join(str(item) for item in value.values())
+        else:
+            text = value
+        return text[:1200] if isinstance(text, str) else text
 
 __all__ = [
     "AnalysisMode",

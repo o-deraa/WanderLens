@@ -73,15 +73,18 @@ import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import com.deradoesstuff.wanderlens.core.designsystem.LocationSharePill
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutAvatar
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutEmptyState
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMascot
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutTipCard
 import androidx.compose.material3.FilterChip
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -437,16 +440,22 @@ private fun DiscoverCard(state: QuestUiState, viewModel: QuestViewModel) {
                 onSelect = viewModel::setDifficulty,
                 label = { it.label },
             )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Use my location", style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        "Sends coordinates with this request only. Off by default.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = state.shareLocation, onCheckedChange = viewModel::setShareLocation)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                LocationSharePill(
+                    enabled = state.shareLocation,
+                    onToggle = viewModel::setShareLocation,
+                    activeLabel = "Location on",
+                    inactiveLabel = "Location off",
+                )
+                Text(
+                    "Sends coordinates with this request only. Off by default.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
             }
             PrimaryButton(
                 text = "Discover quests",
@@ -780,14 +789,31 @@ private fun QuestDetailDialog(
                     }
                 }
                 item {
+                    var confirmAbandon by remember { mutableStateOf(false) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (quest.status == QuestStatus.AVAILABLE) {
                             Button(onClick = onAccept, enabled = canAccept) { Text("Accept") }
                         }
                         if (quest.status == QuestStatus.ACTIVE) {
-                            OutlinedButton(onClick = onAbandon) { Text("Abandon") }
+                            OutlinedButton(onClick = { confirmAbandon = true }) { Text("Abandon") }
                         }
                         TextButton(onClick = onDismiss) { Text("Close") }
+                    }
+                    if (confirmAbandon) {
+                        AlertDialog(
+                            onDismissRequest = { confirmAbandon = false },
+                            title = { Text("Abandon this quest?") },
+                            text = { Text("Your progress on this quest will be lost and no XP will be awarded.") },
+                            confirmButton = {
+                                TextButton(onClick = {
+                                    confirmAbandon = false
+                                    onAbandon()
+                                }) { Text("Abandon") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { confirmAbandon = false }) { Text("Keep quest") }
+                            },
+                        )
                     }
                 }
             }
@@ -885,8 +911,14 @@ private fun PhotoEvidenceDialog(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
-                pending = store.process(uri)
-                if (pending == null) failure = "The image could not be read."
+                val processed = store.process(uri)
+                if (processed == null) {
+                    failure = "The image could not be read."
+                } else {
+                    pending?.let { store.delete(it) }
+                    pending = processed
+                    failure = null
+                }
             }
         }
     }
@@ -900,7 +932,10 @@ private fun PhotoEvidenceDialog(
             .onFailure { failure = "The camera could not start. Use the gallery instead." }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = {
+        pending?.let { store.delete(it) }
+        onDismiss()
+    }) {
         Card {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Photo evidence", style = MaterialTheme.typography.titleMedium)
@@ -959,8 +994,13 @@ private fun PhotoEvidenceDialog(
                                     val processed = camera.capture(raw).fold(
                                         onSuccess = { file ->
                                             withContext(Dispatchers.IO) {
-                                                File.createTempFile("quest_", ".jpg", raw.parentFile)
-                                                    .also { ImageProcessing.process(file, it) }
+                                                val out = File.createTempFile("quest_", ".jpg", raw.parentFile)
+                                                if (ImageProcessing.process(file, out) != null) {
+                                                    out
+                                                } else {
+                                                    out.delete()
+                                                    null
+                                                }
                                             }
                                         },
                                         onFailure = { null },

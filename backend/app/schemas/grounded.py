@@ -90,7 +90,7 @@ class ToolCallReport(BaseModel):
 
 
 class SourceAttribution(BaseModel):
-    provider: Literal["geoapify", "openstreetmap", "gemini"]
+    provider: Literal["geoapify", "openstreetmap", "gemini", "groq"]
     detail: str
     attribution: str | None = None
 

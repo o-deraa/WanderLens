@@ -173,12 +173,18 @@ class LensViewModel(
      * [source] is the raw camera output or the picked file; only the processed copy is kept,
      * so a retake never leaves the original lying around.
      */
-    fun onImageSelected(source: Uri) {
+    fun onImageSelected(source: Uri, rawCaptureFile: File? = null) {
         processingJob?.cancel()
         _state.update { it.copy(isProcessing = true, processingError = null, error = null) }
+        val bodyStarted = java.util.concurrent.atomic.AtomicBoolean(false)
         processingJob = viewModelScope.launch {
             val previous = _state.value.processedImage
-            val result = withContext(Dispatchers.IO) { imageStore.process(source) }
+            val result = try {
+                bodyStarted.set(true)
+                withContext(Dispatchers.IO) { imageStore.process(source) }
+            } finally {
+                rawCaptureFile?.let { imageStore.delete(it) }
+            }
             // The old processed image is superseded; dropping it keeps at most one file.
             imageStore.delete(previous)
             _state.update {
@@ -199,6 +205,12 @@ class LensViewModel(
                     restaurants = null,
                     error = null,
                 )
+            }
+        }.also { job ->
+            if (rawCaptureFile != null) {
+                job.invokeOnCompletion {
+                    if (!bodyStarted.get()) imageStore.delete(rawCaptureFile)
+                }
             }
         }
     }
@@ -224,6 +236,8 @@ class LensViewModel(
 
     /** Throwing away the current image (Retake / Discard). */
     fun discard() {
+        processingJob?.cancel()
+        processingJob = null
         analysisJob?.cancel()
         followUpJob?.cancel()
         matchJob?.cancel()
@@ -232,6 +246,7 @@ class LensViewModel(
         _state.update {
             it.copy(
                 stage = LensStage.CAMERA,
+                isProcessing = false,
                 processedImage = null,
                 analysis = null,
                 error = null,
@@ -297,8 +312,12 @@ class LensViewModel(
                     }
                 }
             } catch (e: CancellationException) {
-                _state.update {
-                    it.copy(stage = LensStage.PREVIEW, notice = "Analysis cancelled.")
+                _state.update { current ->
+                    if (current.processedImage == null) {
+                        current
+                    } else {
+                        current.copy(stage = LensStage.PREVIEW, notice = "Analysis cancelled.")
+                    }
                 }
                 throw e
             }

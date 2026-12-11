@@ -30,7 +30,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -431,10 +431,10 @@ private fun TripOptions(
         Text("Getting around", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ROUTABLE_MODES.forEach { mode ->
-                FilterChip(
+                WanderLensChip(
                     selected = draft.transport == mode,
                     onClick = { onSetTransport(mode) },
-                    label = { Text(mode.label) },
+                    label = mode.label,
                 )
             }
         }
@@ -476,10 +476,10 @@ private fun TripOptions(
         Text("Time available", style = MaterialTheme.typography.labelMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DURATION_PRESETS.forEach { (label, minutes) ->
-                FilterChip(
+                WanderLensChip(
                     selected = draft.availableMinutes == minutes,
                     onClick = { onSetAvailableMinutes(minutes) },
-                    label = { Text(label) },
+                    label = label,
                 )
             }
         }
