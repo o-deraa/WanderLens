@@ -1,5 +1,17 @@
 package com.deradoesstuff.wanderlens.feature.lens
 
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import com.deradoesstuff.wanderlens.core.designsystem.PrimaryButton
+import com.deradoesstuff.wanderlens.core.designsystem.SecondaryButton
+import com.deradoesstuff.wanderlens.core.designsystem.WanderLensIcons
+import com.deradoesstuff.wanderlens.core.designsystem.pressScale
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
@@ -362,6 +374,11 @@ private fun CameraStage(
             }
         }
 
+        // Figma detection reticle: four corners that breathe while the camera is live.
+        if (hasPermission && cameraError == null && cameraBound && !isProcessing) {
+            Reticle(Modifier.align(Alignment.Center).offset(y = (-40).dp).size(240.dp))
+        }
+
         if (isProcessing) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.4f))) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -373,27 +390,25 @@ private fun CameraStage(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (hasPermission && cameraError == null && cameraBound) {
+                // Figma camera: round glass buttons either side of a white shutter ring.
                 Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = onPickGallery) { Text("Gallery") }
-                    if (hasFrontCamera) {
-                        TextButton(onClick = onSwitchLens) { Text("Flip") }
-                    }
-                    if (hasFlash) {
-                        TextButton(onClick = onToggleFlash) {
-                            Text(if (flashEnabled) "Flash on" else "Flash off")
-                        }
+                    GlassButton("Gallery", onPickGallery)
+                    ShutterButton(onCapture)
+                    when {
+                        hasFrontCamera -> GlassButton("Flip", onSwitchLens)
+                        hasFlash -> GlassButton(if (flashEnabled) "Flash on" else "Flash off", onToggleFlash)
+                        else -> Spacer(Modifier.size(64.dp))
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                Button(
-                    onClick = onCapture,
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(vertical = 14.dp),
-                ) { Text("Capture photo") }
+                if (hasFrontCamera && hasFlash) {
+                    TextButton(onClick = onToggleFlash) {
+                        Text(if (flashEnabled) "Flash on" else "Flash off", color = Color.White)
+                    }
+                }
             } else {
                 Button(
                     onClick = onPickGallery,
@@ -402,6 +417,71 @@ private fun CameraStage(
                 ) { Text("Choose from gallery") }
             }
         }
+    }
+}
+
+@Composable
+private fun GlassButton(label: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = Color.Black.copy(alpha = 0.45f),
+        contentColor = Color.White,
+        modifier = Modifier.size(64.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(label, style = MaterialTheme.typography.labelMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+    }
+}
+
+@Composable
+private fun ShutterButton(onClick: () -> Unit) {
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    Box(
+        Modifier
+            .size(80.dp)
+            .pressScale(interaction, 0.9f)
+            .border(4.dp, Color.White, CircleShape)
+            .padding(8.dp)
+            .clip(CircleShape)
+            .background(Color.White)
+            .clickable(
+                interactionSource = interaction,
+                indication = androidx.compose.material3.ripple(),
+                role = androidx.compose.ui.semantics.Role.Button,
+                onClickLabel = "Capture photo",
+                onClick = onClick,
+            ),
+    )
+}
+
+@Composable
+private fun Reticle(modifier: Modifier) {
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "reticle")
+    val inset by t.animateFloat(
+        initialValue = 0f,
+        targetValue = 10f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(1400),
+            androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "reticle-inset",
+    )
+    androidx.compose.foundation.Canvas(modifier) {
+        val arm = size.minDimension * 0.16f
+        val w = 3.dp.toPx()
+        val l = inset.dp.toPx()
+        val r = size.width - l
+        val b = size.height - l
+        fun corner(x: Float, y: Float, dx: Float, dy: Float) {
+            drawLine(Color.White, androidx.compose.ui.geometry.Offset(x, y), androidx.compose.ui.geometry.Offset(x + dx * arm, y), w, androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(Color.White, androidx.compose.ui.geometry.Offset(x, y), androidx.compose.ui.geometry.Offset(x, y + dy * arm), w, androidx.compose.ui.graphics.StrokeCap.Round)
+        }
+        corner(l, l, 1f, 1f)
+        corner(r, l, -1f, 1f)
+        corner(l, b, 1f, -1f)
+        corner(r, b, -1f, -1f)
     }
 }
 
@@ -505,12 +585,14 @@ private fun ImageStage(
                 }
                 item {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
+                        PrimaryButton(
+                            text = "Analyze",
+                            icon = WanderLensIcons.Sparkle,
                             onClick = onAnalyze,
                             enabled = state.canAnalyze,
                             modifier = Modifier.weight(1f),
-                        ) { Text("Analyze") }
-                        TextButton(onClick = onRetake) { Text("Discard") }
+                        )
+                        SecondaryButton(text = "Discard", onClick = onRetake)
                     }
                 }
             }
@@ -640,9 +722,12 @@ private fun ImageStage(
 
                 item {
                     Spacer(Modifier.height(8.dp))
-                    Button(onClick = onAnalyzeAnother, modifier = Modifier.fillMaxWidth()) {
-                        Text("Analyze another image")
-                    }
+                    PrimaryButton(
+                        text = "Analyze another image",
+                        icon = WanderLensIcons.Camera,
+                        onClick = onAnalyzeAnother,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
 
@@ -665,41 +750,43 @@ private fun Thumbnail(path: String?) {
         ) { Text("No image selected", style = MaterialTheme.typography.bodySmall) }
         return
     }
-    Box(
-        Modifier.fillMaxWidth().height(240.dp)
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Image(
-            bitmap = bitmap,
-            contentDescription = "The photo you selected",
-            modifier = Modifier.fillMaxSize().padding(4.dp),
-            contentScale = ContentScale.Fit,
-        )
-    }
+    // Figma: photo fills a rounded hero; it fades in once decoded.
+    val alpha = remember(path) { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(path) { alpha.animateTo(1f, androidx.compose.animation.core.tween(400)) }
+    Image(
+        bitmap = bitmap,
+        contentDescription = "The photo you selected",
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(280.dp)
+            .graphicsLayer { this.alpha = alpha.value }
+            .clip(RoundedCornerShape(20.dp)),
+        contentScale = ContentScale.Crop,
+    )
 }
 
 @Composable
 private fun ResultHeader(analysis: VisionAnalysis) {
+    // Figma result sheet: tag row above a large title.
     Column(Modifier.fillMaxWidth()) {
-        Text(
-            text = analysis.detected.title,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
         Row(verticalAlignment = Alignment.CenterVertically) {
             ConfidenceChip(analysis.detected.confidence)
             if (analysis.detected.type.isNotBlank()) {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     analysis.detected.type,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = analysis.detected.title,
+            style = MaterialTheme.typography.headlineMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
         if (analysis.isAmbiguous) {
             Spacer(Modifier.height(6.dp))
             Text(
@@ -720,10 +807,11 @@ private fun ConfidenceChip(confidence: AnalysisConfidence) {
         AnalysisConfidence.LOW -> "Unsure"
     }
     Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
     ) {
-        Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Default.Star, null, Modifier.size(12.dp))
             Spacer(Modifier.width(4.dp))
             Text(label, style = MaterialTheme.typography.labelSmall)
@@ -796,6 +884,8 @@ internal fun com.deradoesstuff.wanderlens.domain.model.AiError.userMessage(): St
     is com.deradoesstuff.wanderlens.domain.model.AiError.NetworkUnavailable ->
         "Could not reach the WanderLens backend. Check that it is running."
     is com.deradoesstuff.wanderlens.domain.model.AiError.InvalidRequest -> message
+    is com.deradoesstuff.wanderlens.domain.model.AiError.SessionRejected ->
+        "Your session has ended. Sign in again."
     is com.deradoesstuff.wanderlens.domain.model.AiError.ProviderError ->
         "The analysis service had a problem. Try again."
     is com.deradoesstuff.wanderlens.domain.model.AiError.MalformedResponse ->

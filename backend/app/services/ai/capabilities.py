@@ -9,9 +9,9 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Literal
 
-ProviderName = Literal["gemini", "groq"]
+ProviderName = Literal["gemini", "groq", "nutaraline"]
 
-ALL_PROVIDERS: tuple[ProviderName, ...] = ("gemini", "groq")
+ALL_PROVIDERS: tuple[ProviderName, ...] = ("gemini", "groq", "nutaraline")
 
 
 class Capability(StrEnum):
@@ -36,6 +36,12 @@ PROVIDER_CAPABILITIES: dict[str, frozenset[Capability]] = {
     "groq": frozenset(
         {Capability.TEXT, Capability.STRUCTURED, Capability.TOOL_CALLING, Capability.VISION}
     ),
+    #: NUTARALINE is an OpenAI-compatible endpoint. All four are asserted for whatever
+    #: ``NUTARALINE_MODEL`` names; a model without tool calling or JSON-schema support
+    #: rejects those calls and the router falls back to Gemini.
+    "nutaraline": frozenset(
+        {Capability.TEXT, Capability.STRUCTURED, Capability.TOOL_CALLING, Capability.VISION}
+    ),
 }
 
 
@@ -54,6 +60,8 @@ def normalize_provider_name(raw: str) -> str:
     hard failure would be hostile, so it is normalised with a warning upstream.
     """
     value = (raw or "").strip().lower()
+    if value in ("nutaraline", "nutaraline.co.uk", "nutaraline-co-uk"):
+        return "nutaraline"
     if value in ("groq", "grok", "groq-cloud"):
         return "groq"
     if value in ("gemini", "google", "google-gemini"):

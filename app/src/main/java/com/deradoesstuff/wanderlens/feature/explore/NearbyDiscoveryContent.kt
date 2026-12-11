@@ -2,14 +2,16 @@ package com.deradoesstuff.wanderlens.feature.explore
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.LocationOn
@@ -22,16 +24,23 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.deradoesstuff.wanderlens.core.designsystem.ImagePlaceholderIcon
+import com.deradoesstuff.wanderlens.core.designsystem.PlaceImageBox
 import com.deradoesstuff.wanderlens.domain.model.Place
 import com.deradoesstuff.wanderlens.domain.model.PlaceCategory
+import com.deradoesstuff.wanderlens.domain.model.PlaceImage
 
 @Composable
 fun NearbyDiscoveryContent(
     selectedCategory: PlaceCategory?,
     nearbyPlaces: List<Place>,
     nearbyRadiusMeters: Double,
+    /** Place id → resolved image; missing entries render the placeholder. */
+    placeImages: Map<String, PlaceImage> = emptyMap(),
     onSetNearbyRadius: (Double) -> Unit,
     onSelectPlace: (Place) -> Unit,
     onCloseMode: () -> Unit,
@@ -81,16 +90,39 @@ fun NearbyDiscoveryContent(
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(end = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                items(nearbyPlaces, key = { it.id }) { place ->
-                    PlacePhotoCard(
-                        place = place,
-                        onClick = { onSelectPlace(place) },
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                nearbyPlaces.forEach { place ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectPlace(place) }
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        // Thumbnail first: the reference shows an image-backed nearby list, and a
+                        // place with no resolvable photo still keeps its row via the placeholder.
+                        Box(
+                            Modifier
+                                .size(52.dp)
+                                .clip(RoundedCornerShape(10.dp)),
+                        ) {
+                            PlaceImageBox(
+                                image = placeImages[place.id],
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                                fallback = { ImagePlaceholderIcon() },
+                            )
+                        }
+                        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                            Text(place.displayTitle, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(place.displaySubtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                place.category.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
         }

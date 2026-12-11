@@ -65,6 +65,11 @@ class ExploreViewModel(
     private val placeRepository: PlaceRepository? = null,
     /** Routing repository for point-to-point and multi-waypoint routes. */
     private val routingRepository: RoutingRepository? = null,
+    /**
+     * Opening viewport when the user picked a city during onboarding. Null keeps the disclosed
+     * default region. This is a viewport, never a location fix: no marker is drawn for it.
+     */
+    initialCamera: MapCameraState? = null,
 ) : ViewModel() {
 
     private val _query = MutableStateFlow("")
@@ -181,7 +186,9 @@ class ExploreViewModel(
     }
 
     /** Viewport shown by the map. Starts at the fallback region, never at a "user" position. */
-    private val _camera = MutableStateFlow(MapCameraState.DEFAULT)
+    private val homeCamera: MapCameraState = initialCamera ?: MapCameraState.DEFAULT
+
+    private val _camera = MutableStateFlow(homeCamera)
     val camera: StateFlow<MapCameraState> = _camera.asStateFlow()
 
     /** Coordinate dropped by the user, if any. Independent from the camera and from location. */
@@ -581,20 +588,71 @@ class ExploreViewModel(
      */
     fun showItinerary(overlay: ItineraryOverlay) {
         _itineraryOverlay.value = overlay.takeUnless { it.isEmpty }
+        // A new route is not started: nothing is marked as the current stop until the user says so.
+        _currentStopId.value = null
         _uiMode.value = ExploreUiMode.EXPLORE
         fitItinerary()
     }
 
-    /** Re-frame the itinerary without changing it, for the "Fit route" action. */
+    /**
+     * Re-frame the itinerary without changing it, for the "Fit route" action.
+     *
+     * The camera is a data class, so pushing the same value twice emits nothing and the map would
+     * never animate — that made "Fit route" look dead whenever the route was already framed. The
+     * request counter is what forces the map host to act on every tap.
+     */
     fun fitItinerary() {
-        val overlay = _itineraryOverlay.value ?: return
-        val fitted = MapCameraState.fitting(overlay.allPoints, base = _camera.value) ?: return
+        val overlay = _itineraryOverlay.value
+        if (overlay == null) return
+        // The route card and search row cover roughly the top third of the map. Fitting to the
+        // geometric centre would draw the route under the card, which is what looked "off".
+        val fitted = MapCameraState.fitting(
+            points = overlay.allPoints,
+            base = _camera.value,
+            topInsetFraction = 0.22,
+        )
+        if (fitted == null) return
         _follow.value = _follow.value.onCameraResetToFallback()
         _camera.value = fitted
+        _fitRequests.value += 1
+    }
+
+    // Increments on every explicit fit request, so an unchanged camera still re-frames the map.
+    private val _fitRequests = MutableStateFlow(0)
+    val fitRequests: StateFlow<Int> = _fitRequests.asStateFlow()
+
+    /**
+     * The stop the route panel is describing. Null means the route has not been started.
+     *
+     * Set only by an explicit user action — Start or a stop chip. Never derived from GPS, so the
+     * app can never claim a stop was reached.
+     */
+    private val _currentStopId = MutableStateFlow<String?>(null)
+    val currentStopId: StateFlow<String?> = _currentStopId.asStateFlow()
+
+    fun startRoute() {
+        _currentStopId.value = _itineraryOverlay.value?.stops?.minByOrNull { it.order }?.placeId
+        // Guidance happens in this app, so the camera follows the user for the whole route.
+        // Follow mode does nothing without a fix; it simply stays off until location arrives.
+        val outcome = _follow.value.onLocateMe(
+            _location.value.activeFix,
+            System.currentTimeMillis(),
+        )
+        _follow.value = outcome.state
+        outcome.recenterOn?.let { point -> _camera.value = _camera.value.centeredOn(point, FOLLOW_ZOOM) }
+    }
+
+    fun selectRouteStop(placeId: String) {
+        _currentStopId.value = placeId
+        // Centre on the chosen stop without entering PLACE_DETAILS.
+        _itineraryOverlay.value?.stops
+            ?.firstOrNull { it.placeId == placeId }
+            ?.let { stop -> _camera.value = _camera.value.centeredOn(stop.point, FOLLOW_ZOOM) }
     }
 
     fun clearItinerary() {
         _itineraryOverlay.value = null
+        _currentStopId.value = null
     }
 
     private fun reverseGeocodeTap(point: GeoPoint) {
@@ -621,7 +679,7 @@ class ExploreViewModel(
 
     fun resetToFallbackRegion() {
         _follow.value = _follow.value.onCameraResetToFallback()
-        _camera.value = MapCameraState.DEFAULT
+        _camera.value = homeCamera
     }
 
     fun onMapLoadStateChange(state: UiState<Unit>) {
@@ -827,6 +885,7 @@ class ExploreViewModel(
             declinationProvider: MagneticDeclinationProvider? = null,
             placeRepository: PlaceRepository? = null,
             routingRepository: RoutingRepository? = null,
+            initialCamera: MapCameraState? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 ExploreViewModel(
@@ -836,6 +895,7 @@ class ExploreViewModel(
                     declinationProvider = declinationProvider,
                     placeRepository = placeRepository,
                     routingRepository = routingRepository,
+                    initialCamera = initialCamera,
                 )
             }
         }

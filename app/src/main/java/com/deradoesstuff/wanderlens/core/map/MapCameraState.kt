@@ -3,6 +3,7 @@ package com.deradoesstuff.wanderlens.core.map
 import com.deradoesstuff.wanderlens.domain.model.FallbackRegion
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import kotlin.math.abs
+import kotlin.math.log2
 
 /**
  * Framework-free description of the map viewport.
@@ -76,33 +77,55 @@ data class MapCameraState(
          * city walk and a long day trip are both framed without the caller guessing. Bearing
          * and tilt are untouched: fitting must not re-orient the map behind the user.
          */
-        fun fitting(points: List<GeoPoint>, base: MapCameraState = DEFAULT): MapCameraState? {
+        fun fitting(
+            points: List<GeoPoint>,
+            base: MapCameraState = DEFAULT,
+            /**
+             * Fraction of the span to push the camera north by, so the content lands lower on
+             * screen and stays clear of the overlay that covers the top of the map (the route
+             * card and the search row). 0 keeps the geometric centre.
+             */
+            topInsetFraction: Double = 0.0,
+        ): MapCameraState? {
             if (points.isEmpty()) return null
             val minLat = points.minOf { it.latitude }
             val maxLat = points.maxOf { it.latitude }
             val minLon = points.minOf { it.longitude }
             val maxLon = points.maxOf { it.longitude }
-            val center = GeoPoint((minLat + maxLat) / 2.0, (minLon + maxLon) / 2.0)
             val span = maxOf(maxLat - minLat, maxLon - minLon)
+            // Moving the camera north moves the drawn content down in the viewport.
+            val center = GeoPoint(
+                latitude = (minLat + maxLat) / 2.0 + span * topInsetFraction,
+                longitude = (minLon + maxLon) / 2.0,
+            )
             return base.copy(
                 target = center,
                 zoom = zoomForSpan(span).coerceIn(MIN_ZOOM, MAX_ZOOM),
             )
         }
 
-        /** Coarse zoom for a span in degrees. Coarse on purpose: it is a framing choice, not a fact. */
-        internal fun zoomForSpan(spanDegrees: Double): Double = when {
-            spanDegrees <= 0.002 -> 16.0
-            spanDegrees <= 0.005 -> 15.0
-            spanDegrees <= 0.01 -> 14.0
-            spanDegrees <= 0.02 -> 13.0
-            spanDegrees <= 0.04 -> 12.0
-            spanDegrees <= 0.08 -> 11.0
-            spanDegrees <= 0.16 -> 10.0
-            spanDegrees <= 0.4 -> 9.0
-            spanDegrees <= 1.0 -> 8.0
-            else -> 7.0
+        /**
+         * Zoom at which [spanDegrees] fills the usable width of the map.
+         *
+         * This used to be a coarse lookup table, which under-zoomed badly: a 6 km route needs
+         * about 13.5, and the table said 12, so the whole route rendered as a tiny squiggle in
+         * the middle of the map — and re-fitting it produced the identical camera, which is why
+         * "Fit route" appeared to do nothing. Computed from the Web Mercator tile size instead.
+         *
+         * [REFERENCE_WIDTH_PX] is an approximation of the visible map width: the ViewModel does
+         * not know the viewport, and being off by a factor of two in width only changes the zoom
+         * by one level. ponytail: fixed assumption, upgrade to the measured width if a route ever
+         * looks off by more than a zoom level.
+         */
+        internal fun zoomForSpan(spanDegrees: Double): Double {
+            val span = spanDegrees.coerceAtLeast(1e-5)
+            return (log2(360.0 * REFERENCE_WIDTH_PX / (span * TILE_PX)))
+                .coerceIn(MIN_ZOOM, MAX_ZOOM)
         }
+
+        /** ~visible map width in device pixels, and MapLibre's tile size. */
+        private const val REFERENCE_WIDTH_PX = 900.0
+        private const val TILE_PX = 512.0
 
         private fun normalizeBearing(bearing: Double): Double {
             val wrapped = bearing % 360.0

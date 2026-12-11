@@ -1,10 +1,14 @@
 package com.deradoesstuff.wanderlens.feature.planner
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -41,22 +45,30 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.deradoesstuff.wanderlens.core.designsystem.PlaceImageBox
+import com.deradoesstuff.wanderlens.data.image.PlaceImages
 import com.deradoesstuff.wanderlens.domain.model.AiGrounding
 import com.deradoesstuff.wanderlens.domain.model.Itinerary
 import com.deradoesstuff.wanderlens.domain.model.ItineraryDraft
 import com.deradoesstuff.wanderlens.domain.model.ItineraryStatus
+import com.deradoesstuff.wanderlens.domain.model.PlaceImage
 import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.model.userFacingMessage
@@ -115,6 +127,26 @@ fun TripContent(
     onOpenGuide: (PlaceRecommendation) -> Unit = {},
 ) {
     var pending by remember { mutableStateOf<PendingTripAction?>(null) }
+
+    //
+    // Which stop the progress panel describes. Set only by an explicit tap on a timeline row:
+    // nothing here infers arrival from GPS, and a stop is never marked visited by proximity.
+    var currentStopId by remember { mutableStateOf<String?>(null) }
+
+    // Stop thumbnails: resolved once per place id from the stored itinerary, so the timeline and
+    // the map markers cannot disagree about a destination's photo.
+    val context = LocalContext.current
+    val images = remember { PlaceImages(context.applicationContext) }
+    val stopImages = remember { androidx.compose.runtime.mutableStateMapOf<String, PlaceImage>() }
+    val stopIds = remember(state.itinerary?.stops?.map { it.placeId to it.name }) {
+        state.itinerary?.stops?.map { it.placeId to it.name }.orEmpty()
+    }
+    LaunchedEffect(stopIds) {
+        stopIds.forEach { (id, name) ->
+            if (stopImages.containsKey(id)) return@forEach
+            images.imageFor(id, name)?.let { stopImages[id] = it }
+        }
+    }
 
     pending?.let { action ->
         val (title, body) = when (action) {
@@ -282,12 +314,28 @@ fun TripContent(
                         draftOrder = state.draft.placeIds,
                     )
                 }
+                val rows = buildTripTimeline(itinerary, state.localPreview)
+                // Progress panel: stop N of M, the selected destination, and its own leg. It
+                // reads the same rows the timeline draws, so it cannot disagree with them.
+                item(key = "progress") {
+                    RouteProgressPanel(
+                        title = itinerary.title.ifBlank { "Your trip" },
+                        rows = rows,
+                        currentStopId = currentStopId,
+                        image = rows.firstOrNull { it.placeId == currentStopId }
+                            ?.let { stopImages[it.placeId] },
+                    )
+                }
                 item(key = "timeline-header") {
                     SectionHeader(title = "Timeline", trailing = null)
                 }
-                val rows = buildTripTimeline(itinerary, state.localPreview)
                 items(rows, key = { "row-${it.placeId}" }) { row ->
-                    TimelineRow(row)
+                    TimelineRow(
+                        row = row,
+                        image = stopImages[row.placeId],
+                        selected = row.placeId == currentStopId,
+                        onClick = { currentStopId = row.placeId },
+                    )
                 }
             }
 
@@ -690,8 +738,21 @@ private fun ItinerarySummary(
 }
 
 @Composable
-private fun TimelineRow(row: TripTimelineRow) {
-    Column(Modifier.fillMaxWidth()) {
+private fun TimelineRow(
+    row: TripTimelineRow,
+    image: PlaceImage? = null,
+    selected: Boolean = false,
+    onClick: () -> Unit = {},
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            // Making the row the "current stop" is the user's action; there is no auto-advance.
+            .clickable(onClick = onClick)
+            .background(
+                if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
+            ),
+    ) {
         if (row.travelMinutes != null || !row.travelKnown) {
             Text(
                 text = "↓ ${row.travelLabel}",
@@ -713,6 +774,22 @@ private fun TimelineRow(row: TripTimelineRow) {
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = 5.dp),
                 )
+            }
+            // Stop thumbnail: the destination's own photo, or the numbered pill alone when no
+            // image could be resolved. Never a stand-in picture of somewhere else.
+            if (image != null) {
+                Box(
+                    Modifier
+                        .padding(start = 8.dp)
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(12.dp)),
+                ) {
+                    PlaceImageBox(
+                        image = image,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
             }
             Column(
                 Modifier
@@ -750,6 +827,87 @@ private fun TimelineRow(row: TripTimelineRow) {
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * Compact route progress: which stop is selected, out of how many, and the leg into it.
+ *
+ * Every number comes from [rows], the same list the timeline renders. There is deliberately no
+ * automatic advancement: the current stop is whatever the user last tapped, so this panel can
+ * never claim a visit that did not happen.
+ */
+@Composable
+private fun RouteProgressPanel(
+    title: String,
+    rows: List<TripTimelineRow>,
+    currentStopId: String?,
+    image: PlaceImage?,
+    modifier: Modifier = Modifier,
+) {
+    if (rows.isEmpty()) return
+    val index = rows.indexOfFirst { it.placeId == currentStopId }.takeIf { it >= 0 } ?: 0
+    val current = rows[index]
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "Stop ${index + 1} of ${rows.size}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (image != null) {
+                    Box(
+                        Modifier
+                            .size(56.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                    ) {
+                        PlaceImageBox(
+                            image = image,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                        )
+                    }
+                }
+                Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text(
+                        text = current.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    // Travel and visiting stay separate, exactly as the timeline keeps them.
+                    Text(
+                        text = current.travelLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = current.visitLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (current.activity.isNotBlank()) {
+                Text(current.activity, style = MaterialTheme.typography.bodySmall)
+            }
+            Text(
+                text = "Tap a stop below to make it current.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

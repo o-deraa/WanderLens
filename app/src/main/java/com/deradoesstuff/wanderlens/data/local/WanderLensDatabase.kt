@@ -459,18 +459,51 @@ abstract class WanderLensDatabase : RoomDatabase() {
     abstract fun journalDao(): JournalDao
 
     companion object {
+        /** The pre-authentication file name. Kept so a P9 collection is not orphaned. */
         const val NAME = "wanderlens.db"
 
         @Volatile
         private var instance: WanderLensDatabase? = null
 
-        /** One process-wide instance: a second Room open would double the memory and the locks. */
-        fun get(context: Context): WanderLensDatabase =
-            instance ?: synchronized(this) {
-                instance ?: build(context.applicationContext).also { instance = it }
+        @Volatile
+        private var instanceWorkspace: Workspace? = null
+
+        private val lock = Any()
+
+        /**
+         * The one instance for [workspace].
+         *
+         * Still one open database at a time — a second Room open would double the locks and
+         * the memory — but now that instance belongs to a workspace, so account A can never
+         * read account B's rows. Switching workspaces closes the previous file (see [close]).
+         *
+         * This is application-level separation, not encryption against a rooted device.
+         */
+        fun get(context: Context, workspace: Workspace = Workspace.GUEST): WanderLensDatabase =
+            synchronized(lock) {
+                val current = instance
+                if (current != null && instanceWorkspace == workspace && current.isOpen) {
+                    return current
+                }
+                // A different workspace: close the previous file before opening another.
+                if (current != null && current.isOpen) current.close()
+                return build(context.applicationContext, workspace).also {
+                    instance = it
+                    instanceWorkspace = workspace
+                }
             }
 
-        private fun build(context: Context): WanderLensDatabase =
-            Room.databaseBuilder(context, WanderLensDatabase::class.java, NAME).build()
+        /** Close the open database, e.g. on logout before the workspace changes. */
+        fun close() {
+            synchronized(lock) {
+                instance?.takeIf { it.isOpen }?.close()
+                instance = null
+                instanceWorkspace = null
+            }
+        }
+
+        private fun build(context: Context, workspace: Workspace): WanderLensDatabase =
+            Room.databaseBuilder(context, WanderLensDatabase::class.java, workspace.databaseName)
+                .build()
     }
 }

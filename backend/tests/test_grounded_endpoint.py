@@ -210,6 +210,12 @@ def test_openapi_exposes_all_endpoints() -> None:
 
     assert set(spec["paths"]) == {
         "/api/v1/health",
+        # P10.1 authentication: the only public entry points beside health.
+        "/api/v1/auth/register",
+        "/api/v1/auth/login",
+        "/api/v1/auth/logout",
+        "/api/v1/auth/me",
+        "/api/v1/auth/change-password",
         "/api/v1/ai/status",
         "/api/v1/ai/chat",
         "/api/v1/ai/structured",

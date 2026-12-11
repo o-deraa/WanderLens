@@ -1,25 +1,37 @@
 package com.deradoesstuff.wanderlens.core.designsystem
 
 import android.provider.Settings
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.Transition
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -36,7 +48,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.mutableIntStateOf
@@ -47,9 +62,13 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /** What Scout is feeling. Each mood maps to a [Pose]; switching moods animates between poses. */
 enum class ScoutMood { Idle, Happy, Thinking, Celebrate, Oops, Sleepy }
+
+private enum class Reaction { NONE, POKE, CELEBRATE }
 
 /**
  * Target values for one mood. Lid offsets are in the 400-unit drawing space, measured from the
@@ -71,6 +90,7 @@ private class Pose(
     val blush: Float = 1f,
     val lean: Float = 0f,
     val zzz: Float = 0f,
+    val thinking: Float = 0f,
     val shiver: Float = 0f,
     val look: Float = 1f,
 )
@@ -83,7 +103,7 @@ private fun poseOf(mood: ScoutMood): Pose = when (mood) {
     )
     ScoutMood.Thinking -> Pose(
         upperL = 4f, upperR = -30f, upperBow = -6f, pupilX = 14f, pupilY = -12f,
-        tailRot = -22f, amp = 3f, look = 0.25f,
+        tailRot = -22f, amp = 3f, thinking = 1f, look = 0.25f,
     )
     ScoutMood.Celebrate -> Pose(
         lowerD = 24f, lowerBow = -34f, pupilX = 0f, pupilY = 0f,
@@ -173,6 +193,11 @@ private class Frame(
     val lookX: Float,
     val lookY: Float,
     val celebrate: Boolean,
+    val pressSquish: Float,
+    val hopY: Float,
+    val dragTilt: Float,
+    val sparkle: Float,
+    val wagBoost: Float,
 )
 
 /**
@@ -180,9 +205,14 @@ private class Frame(
  *
  * Everything is vector, so it stays crisp at any size and needs no image assets. It is alive by
  * default: it bobs, blinks, glances around and wags its compass-flag tail, and each [mood] adds
- * its own movement (celebrate jumps, oops shivers, sleepy breathes and floats a Z). Changing the
- * mood eases between poses instead of cutting. Animation stops when the system animator scale is
- * 0 (reduce motion) or when [animated] is false, leaving a still pose.
+ * its own movement (celebrate jumps, oops shivers, sleepy breathes and floats a Z, thinking floats
+ * thought dots).
+ *
+ * When [interactive] is true (default for full-body instances), Scout also responds to touch:
+ * holding down squishes Scout, a tap triggers a playful hop + happy squint + tail wag toward the
+ * tap, a double-tap sets off a celebration jump + sparkle burst, and dragging makes Scout's lens
+ * pupil and lean track the finger. Animation and touch reactions stop cleanly when the system
+ * animator scale is 0 (reduce motion) or when [animated] is false.
  */
 @Composable
 fun ScoutMascot(
@@ -190,12 +220,40 @@ fun ScoutMascot(
     mood: ScoutMood = ScoutMood.Idle,
     animated: Boolean = true,
     portrait: Boolean = false,
+    interactive: Boolean = !portrait,
     contentDescription: String? = null,
+    onPoke: (() -> Unit)? = null,
 ) {
     val motion = animated && rememberMotionEnabled()
+    val canInteract = interactive && motion
     val paths = remember { ScoutPaths() }
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
 
-    val tr = updateTransition(mood, label = "scout-mood")
+    var reaction by remember { mutableStateOf(Reaction.NONE) }
+    var reactionSeq by remember { mutableIntStateOf(0) }
+    var isPressed by remember { mutableStateOf(false) }
+    var gazeTarget by remember { mutableStateOf(Offset.Zero) }
+    var isDragging by remember { mutableStateOf(false) }
+
+    val hop = remember { Animatable(0f) }
+    val sparkle = remember { Animatable(0f) }
+
+    LaunchedEffect(reactionSeq) {
+        if (reaction == Reaction.NONE) return@LaunchedEffect
+        val durationMs = if (reaction == Reaction.CELEBRATE) 1300L else 900L
+        delay(durationMs)
+        reaction = Reaction.NONE
+        if (!isDragging) gazeTarget = Offset.Zero
+    }
+
+    val effectiveMood = when (reaction) {
+        Reaction.NONE -> mood
+        Reaction.POKE -> if (mood == ScoutMood.Oops) ScoutMood.Happy else ScoutMood.Happy
+        Reaction.CELEBRATE -> ScoutMood.Celebrate
+    }
+
+    val tr = updateTransition(effectiveMood, label = "scout-mood")
     val upperL = tr.pose("upperL") { it.upperL }
     val upperR = tr.pose("upperR") { it.upperR }
     val upperBow = tr.pose("upperBow") { it.upperBow }
@@ -211,19 +269,146 @@ fun ScoutMascot(
     val blush = tr.pose("blush") { it.blush }
     val lean = tr.pose("lean") { it.lean }
     val zzz = tr.pose("zzz") { it.zzz }
+    val thinking = tr.pose("thinking") { it.thinking }
     val shiver = tr.pose("shiver") { it.shiver }
     val look = tr.pose("look") { it.look }
 
+    val pressSquish by animateFloatAsState(
+        targetValue = if (canInteract && isPressed) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "scout-squish",
+    )
+    val gazeX by animateFloatAsState(
+        targetValue = if (canInteract) gazeTarget.x else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "scout-gaze-x",
+    )
+    val gazeY by animateFloatAsState(
+        targetValue = if (canInteract) gazeTarget.y else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "scout-gaze-y",
+    )
+    val dragTilt by animateFloatAsState(
+        targetValue = if (canInteract && isDragging) (gazeTarget.x / 16f) * 8f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "scout-drag-tilt",
+    )
+    val wagBoost by animateFloatAsState(
+        targetValue = if (reaction != Reaction.NONE) 1f else 0f,
+        animationSpec = tween(260),
+        label = "scout-wag-boost",
+    )
+
     val loop = rememberLoopValues(motion)
+
+    fun triggerHop(peak: Float, withSparkle: Boolean) {
+        scope.launch {
+            hop.snapTo(0f)
+            hop.animateTo(
+                targetValue = peak,
+                animationSpec = tween(140, easing = FastOutSlowInEasing),
+            )
+            hop.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium,
+                ),
+            )
+        }
+        if (withSparkle) {
+            scope.launch {
+                sparkle.snapTo(0.01f)
+                sparkle.animateTo(1f, tween(780, easing = FastOutSlowInEasing))
+                sparkle.snapTo(0f)
+            }
+        }
+    }
 
     val semanticsModifier = if (contentDescription != null) {
         Modifier.semantics { this.contentDescription = contentDescription }
     } else {
         Modifier
     }
+
+    val tapModifier = if (canInteract) {
+        Modifier
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = { offset ->
+                        isPressed = true
+                        val nx = ((offset.x / size.width.coerceAtLeast(1)) - 0.5f) * 2f
+                        val ny = ((offset.y / size.height.coerceAtLeast(1)) - 0.5f) * 2f
+                        gazeTarget = Offset(
+                            (nx * 14f).coerceIn(-16f, 16f),
+                            (ny * 12f).coerceIn(-14f, 14f),
+                        )
+                        tryAwaitRelease()
+                        isPressed = false
+                    },
+                    onTap = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        reaction = Reaction.POKE
+                        reactionSeq++
+                        triggerHop(peak = -26f, withSparkle = false)
+                        onPoke?.invoke()
+                    },
+                    onDoubleTap = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        reaction = Reaction.CELEBRATE
+                        reactionSeq++
+                        triggerHop(peak = -36f, withSparkle = true)
+                        onPoke?.invoke()
+                    },
+                )
+            }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { offset ->
+                        isDragging = true
+                        isPressed = false
+                        val nx = ((offset.x / size.width.coerceAtLeast(1)) - 0.5f) * 2f
+                        val ny = ((offset.y / size.height.coerceAtLeast(1)) - 0.5f) * 2f
+                        gazeTarget = Offset(
+                            (nx * 16f).coerceIn(-16f, 16f),
+                            (ny * 14f).coerceIn(-14f, 14f),
+                        )
+                    },
+                    onDrag = { change, _ ->
+                        val nx = ((change.position.x / size.width.coerceAtLeast(1)) - 0.5f) * 2f
+                        val ny = ((change.position.y / size.height.coerceAtLeast(1)) - 0.5f) * 2f
+                        gazeTarget = Offset(
+                            (nx * 16f).coerceIn(-16f, 16f),
+                            (ny * 14f).coerceIn(-14f, 14f),
+                        )
+                    },
+                    onDragEnd = {
+                        isDragging = false
+                        gazeTarget = Offset.Zero
+                    },
+                    onDragCancel = {
+                        isDragging = false
+                        gazeTarget = Offset.Zero
+                    },
+                )
+            }
+    } else {
+        Modifier
+    }
+
     Canvas(
         modifier = modifier
             .then(semanticsModifier)
+            .then(tapModifier)
             .let { if (portrait) it.clipToBounds() else it },
     ) {
         val frame = Frame(
@@ -233,13 +418,18 @@ fun ScoutMascot(
                 pupilX = pupilX.value, pupilY = pupilY.value, pupilR = pupilR.value,
                 armUp = armUp.value, tailRot = tailRot.value, amp = amp.value,
                 sweat = sweat.value, blush = blush.value, lean = lean.value,
-                zzz = zzz.value, shiver = shiver.value, look = look.value,
+                zzz = zzz.value, thinking = thinking.value, shiver = shiver.value, look = look.value,
             ),
             phase = if (motion) loop.phase.value else 0f,
             blink = if (motion) loop.blink.value else 0f,
-            lookX = if (motion) loop.lookX.value else 0f,
-            lookY = if (motion) loop.lookY.value else 0f,
-            celebrate = mood == ScoutMood.Celebrate,
+            lookX = if (motion) loop.lookX.value * look.value + gazeX else 0f,
+            lookY = if (motion) loop.lookY.value * look.value + gazeY else 0f,
+            celebrate = effectiveMood == ScoutMood.Celebrate,
+            pressSquish = if (motion) pressSquish else 0f,
+            hopY = if (motion) hop.value else 0f,
+            dragTilt = if (motion) dragTilt else 0f,
+            sparkle = if (motion) sparkle.value else 0f,
+            wagBoost = if (motion) wagBoost else 0f,
         )
         val unit = if (portrait) 310f else 400f
         val k = size.minDimension / unit
@@ -268,6 +458,7 @@ fun ScoutAvatar(
             mood = mood,
             animated = animated,
             portrait = true,
+            interactive = false,
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -373,10 +564,12 @@ private fun DrawScope.drawScout(f: Frame, p: ScoutPaths, portrait: Boolean, moti
     val cycles = if (f.celebrate) 3f else 1f
     val frac = (ph * cycles) % 1f
     val rise = if (f.celebrate) sin(PI.toFloat() * frac) else (1f - cos(TWO_PI * ph)) / 2f
-    val jump = -pose.amp * rise
+    val jump = -pose.amp * rise + f.hopY
     val breath = if (motion) 1f + 0.012f * sin(TWO_PI * ph) else 1f
+    val scaleX = 1f + 0.09f * f.pressSquish
+    val scaleY = breath * (1f - 0.11f * f.pressSquish)
     val shiverX = pose.shiver * 1.6f * sin(TWO_PI * ph * 12f)
-    val shadowScale = 1f - 0.22f * (rise * pose.amp / 22f)
+    val shadowScale = (1f - 0.22f * ((-jump) / 36f)).coerceIn(0.65f, 1.08f)
 
     if (!portrait) {
         drawOval(
@@ -388,12 +581,14 @@ private fun DrawScope.drawScout(f: Frame, p: ScoutPaths, portrait: Boolean, moti
 
     withTransform({
         translate(shiverX, jump)
-        rotate(pose.lean, Offset(200f, 350f))
-        scale(1f, breath, Offset(200f, 356f))
+        rotate(pose.lean + f.dragTilt, Offset(200f, 350f))
+        scale(scaleX, scaleY, Offset(200f, 356f))
     }) {
         if (!portrait) {
             // Tail and flag pivot on the root where the tail leaves the body.
-            val wag = 6f * sin(TWO_PI * ph * 3f) * (1f - pose.zzz)
+            val wagFreq = if (f.wagBoost > 0.1f) 6f else 3f
+            val wagAmp = (6f + 9f * f.wagBoost) * (1f - pose.zzz)
+            val wag = wagAmp * sin(TWO_PI * ph * wagFreq)
             withTransform({ rotate(pose.tailRot + wag, Offset(318f, 262f)) }) {
                 drawPath(p.tail, Limb, style = Stroke(width = 20f, cap = StrokeCap.Round))
                 withTransform({
@@ -419,8 +614,8 @@ private fun DrawScope.drawScout(f: Frame, p: ScoutPaths, portrait: Boolean, moti
         }
 
         // Arms lift as armUp rises, and wave while raised.
-        val waveRate = if (f.celebrate) 6f else 2f
-        val wave = if (motion) 10f * pose.armUp * sin(TWO_PI * ph * waveRate) else 0f
+        val waveRate = if (f.celebrate || f.wagBoost > 0.1f) 6f else 2f
+        val wave = if (motion) 10f * max(pose.armUp, f.wagBoost * 0.6f) * sin(TWO_PI * ph * waveRate) else 0f
         drawArm(
             cx = lerp(64f, 48f, pose.armUp), cy = lerp(232f, 166f, pose.armUp),
             rot = lerp(14f, -30f, pose.armUp) + wave,
@@ -440,16 +635,62 @@ private fun DrawScope.drawScout(f: Frame, p: ScoutPaths, portrait: Boolean, moti
                 drawPath(p.sweat, Sweat.copy(alpha = pose.sweat))
             }
         }
+        if (pose.thinking > 0.01f && !portrait && motion) {
+            drawThinkingDots(ph, pose.thinking)
+        }
         if (pose.zzz > 0.01f && !portrait) {
             drawZ(p.zBig, 296f, 66f, ph % 1f, pose.zzz)
             drawZ(p.zSmall, 326f, 40f, (ph + 0.5f) % 1f, pose.zzz)
         }
+    }
+
+    if (f.sparkle > 0.01f && !portrait) {
+        drawSparkles(f.sparkle)
     }
 }
 
 private fun DrawScope.drawArm(cx: Float, cy: Float, rot: Float) {
     rotate(rot, Offset(cx, cy)) {
         drawOval(Limb, Offset(cx - 24f, cy - 36f), Size(48f, 72f))
+    }
+}
+
+private fun DrawScope.drawThinkingDots(ph: Float, strength: Float) {
+    val centers = listOf(Offset(286f, 46f), Offset(312f, 32f), Offset(336f, 20f))
+    centers.forEachIndexed { idx, base ->
+        val bob = sin(TWO_PI * ((ph + idx * 0.25f) % 1f)) * 4f
+        val alpha = (0.35f + 0.45f * ((sin(TWO_PI * ((ph + idx * 0.2f) % 1f)) + 1f) / 2f)) * strength
+        drawCircle(
+            color = Zzz.copy(alpha = alpha.coerceIn(0f, 1f)),
+            radius = 4f + idx * 1.4f,
+            center = Offset(base.x, base.y + bob),
+        )
+    }
+}
+
+private fun DrawScope.drawSparkles(progress: Float) {
+    val alpha = sin(PI.toFloat() * progress).coerceIn(0f, 1f)
+    val spread = progress * 44f
+    val spots = listOf(
+        Triple(Offset(90f - spread, 72f - spread * 0.6f), 11f, FlagRed),
+        Triple(Offset(312f + spread, 68f - spread * 0.5f), 12f, FlagRed),
+        Triple(Offset(200f, 24f - spread * 0.7f), 10f, BodyLight),
+        Triple(Offset(64f - spread * 0.8f, 150f - spread * 0.2f), 8f, Zzz),
+        Triple(Offset(340f + spread * 0.8f, 140f - spread * 0.2f), 8f, Zzz),
+    )
+    spots.forEach { (center, radius, color) ->
+        val star = Path().apply {
+            moveTo(center.x, center.y - radius)
+            lineTo(center.x + radius * 0.35f, center.y - radius * 0.35f)
+            lineTo(center.x + radius, center.y)
+            lineTo(center.x + radius * 0.35f, center.y + radius * 0.35f)
+            lineTo(center.x, center.y + radius)
+            lineTo(center.x - radius * 0.35f, center.y + radius * 0.35f)
+            lineTo(center.x - radius, center.y)
+            lineTo(center.x - radius * 0.35f, center.y - radius * 0.35f)
+            close()
+        }
+        drawPath(star, color.copy(alpha = alpha))
     }
 }
 
@@ -466,13 +707,14 @@ private fun DrawScope.drawZ(path: Path, x: Float, y: Float, frac: Float, strengt
 
 private fun DrawScope.drawEye(f: Frame, p: ScoutPaths) {
     val pose = f.pose
-    val px = EX + pose.pupilX + f.lookX * pose.look
-    val py = EY + pose.pupilY + f.lookY * pose.look
+    val px = (EX + pose.pupilX + f.lookX).coerceIn(EX - 20f, EX + 20f)
+    val py = (EY + pose.pupilY + f.lookY).coerceIn(EY - 18f, EY + 18f)
 
     drawCircle(LensRing, 72f, Offset(EX, EY))
     drawCircle(LensBarrel, 60f, Offset(EX, EY))
     drawCircle(LensGlass, 50f, Offset(EX, EY))
-    drawCircle(Color.White.copy(alpha = 0.18f), 62f, Offset(EX, EY), style = Stroke(width = 3f))
+    val ringAlpha = 0.16f + 0.06f * sin(TWO_PI * f.phase)
+    drawCircle(Color.White.copy(alpha = ringAlpha), 62f, Offset(EX, EY), style = Stroke(width = 3f))
     drawCircle(Color(0xFF3A3A3A), 34f, Offset(px, py), style = Stroke(width = 3f))
     drawCircle(LensIris, 26f, Offset(px, py))
     drawCircle(Color.Black, pose.pupilR, Offset(px, py))

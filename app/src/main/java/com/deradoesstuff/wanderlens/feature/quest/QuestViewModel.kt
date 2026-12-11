@@ -42,6 +42,10 @@ class QuestViewModel(
     /** The active trip's stop names, sent as optional context. Never a coordinate source. */
     private val itineraryStops: () -> List<String> = { emptyList() },
     initialInterests: Collection<QuestCategory> = emptyList(),
+    /** The traveler's preferred language. A default only. */
+    private val preferredLanguage: () -> String? = { null },
+    /** Profile interests, used only to seed an empty selection. */
+    private val preferredInterests: () -> List<QuestCategory> = { emptyList() },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(
@@ -93,7 +97,7 @@ class QuestViewModel(
     fun setShareLocation(enabled: Boolean) = _state.update { it.copy(shareLocation = enabled) }
 
     fun dismissFeedback() =
-        _state.update { it.copy(error = null, notice = null, rewardMessage = null, checkInMessage = null) }
+        _state.update { it.copy(error = null, notice = null, rewardMessage = null, checkInMessage = null, completedQuest = null) }
 
     // --------------------------------------------------------------- generation
     /** Explicit "Discover New Quests". Never called on a location update. */
@@ -107,11 +111,19 @@ class QuestViewModel(
             // Coordinates are read only when the user turned sharing on, and only now.
             val location = if (current.shareLocation) locationSource()?.point else null
             val result = aiRepository.generateQuests(
-                interests = current.interests.map { it.name.lowercase() },
+                // Preferences seed the defaults only when the user has picked nothing.
+                interests = current.interests
+                    .ifEmpty {
+                        preferredInterests().take(MAX_INTERESTS)
+                    }
+                    .map { it.name.lowercase() },
                 difficulty = current.difficulty.name.lowercase(),
                 location = location,
                 locationLabel = location?.let { "Your location" },
                 stops = itineraryStops().take(MAX_ITINERARY_STOPS),
+                language = preferredLanguage()
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "English",
             )
             when (result) {
                 is AiResult.Success -> {
@@ -301,6 +313,7 @@ class QuestViewModel(
                 // Level is deliberately not read from state here: the profile flow has not
                 // emitted the new total yet, so it would show the pre-reward level.
                 rewardMessage = if (finished) "Quest complete! +${quest.xpReward} XP" else null,
+                completedQuest = if (finished) quest else null,
             )
         }
     }
@@ -326,6 +339,8 @@ class QuestViewModel(
             locationFix: suspend () -> LocatedFix?,
             itineraryStops: () -> List<String> = { emptyList() },
             initialInterests: Collection<QuestCategory> = emptyList(),
+            preferredLanguage: () -> String? = { null },
+            preferredInterests: () -> List<QuestCategory> = { emptyList() },
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 QuestViewModel(
@@ -334,6 +349,8 @@ class QuestViewModel(
                     locationSource = locationFix,
                     itineraryStops = itineraryStops,
                     initialInterests = initialInterests,
+                    preferredLanguage = preferredLanguage,
+                    preferredInterests = preferredInterests,
                 )
             }
         }

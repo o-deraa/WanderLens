@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -56,7 +57,8 @@ private const val SELECTION_SOURCE_ID = "wanderlens-selection"
 private const val SELECTION_LAYER_ID = "wanderlens-selection-marker"
 
 private const val USER_SOURCE_ID = "wanderlens-user-location"
-private const val USER_LAYER_ID = "wanderlens-user-location-dot"
+/** The user dot, drawn above the itinerary stops so a stop marker never hides it. */
+private const val USER_DOT_TOP_LAYER_ID = "wanderlens-user-location-dot"
 private const val ACCURACY_SOURCE_ID = "wanderlens-user-accuracy"
 private const val ACCURACY_LAYER_ID = "wanderlens-user-accuracy-area"
 private const val HEADING_SOURCE_ID = "wanderlens-user-heading"
@@ -65,6 +67,19 @@ private const val ROUTE_SOURCE_ID = "wanderlens-route"
 private const val ROUTE_LAYER_ID = "wanderlens-route-line"
 private const val POI_SOURCE_ID = "wanderlens-poi"
 private const val POI_LAYER_ID = "wanderlens-poi-dots"
+
+/** Circular photo markers. Only places with a resolved image are drawn here. */
+private const val PHOTO_SOURCE_ID = "wanderlens-poi-photos"
+private const val PHOTO_LAYER_ID = "wanderlens-poi-photo-markers"
+
+/** Feature property naming the registered map image for that marker. */
+private const val PHOTO_IMAGE_PROPERTY = "photo_image"
+
+/** Rendered marker size; the bitmap is decoded at this width, never at full resolution. */
+private const val PHOTO_MARKER_PX = 96
+
+/** Above this many places shown at once, photo markers would clutter the map. */
+private const val PHOTO_MARKER_LIMIT = 30
 
 /** Generated-itinerary overlays: the route and its numbered stops. */
 private const val ITINERARY_ROUTE_SOURCE_ID = "wanderlens-itinerary-route"
@@ -85,6 +100,9 @@ private const val ITINERARY_COLOR = "#1B5E20"
 
 /** Standard "you are here" blue, deliberately distinct from the green selection pin. */
 private const val USER_COLOR = "#1E88E5"
+
+/** ARGB ring around every photo marker, matching the white marker outline in the design. */
+private const val MARKER_RING_COLOR = 0xFFFFFFFF.toInt()
 
 private const val CAMERA_ANIMATION_MS = 500
 private const val CAMERA_BEARING_ANIMATION_MS = 150
@@ -116,12 +134,19 @@ fun WanderLensMap(
     /** Generated itinerary route and numbered stops, or null when nothing is shown. */
     itinerary: ItineraryOverlay? = null,
     nearbyPlaces: List<Place> = emptyList(),
+    /** Place id → resolved thumbnail URL. Places without an entry keep the plain dot marker. */
+    photoMarkers: Map<String, String> = emptyMap(),
     onCameraIdle: (MapCameraState) -> Unit,
     onMapTap: (GeoPoint) -> Unit,
     onUserMapInteraction: () -> Unit,
     onLoadStateChange: (UiState<Unit>) -> Unit,
     modifier: Modifier = Modifier,
     retryToken: Int = 0,
+    /**
+     * Bumped by an explicit "fit route" request. An identical camera would not emit a new value,
+     * so this counter is what makes a repeated fit actually re-frame the map.
+     */
+    fitToken: Int = 0,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -181,6 +206,8 @@ fun WanderLensMap(
 
     var mapLibreMap by remember { mutableStateOf<MapLibreMap?>(null) }
     var style by remember { mutableStateOf<Style?>(null) }
+    // Survives recomposition so a repeated fit is not swallowed as a duplicate camera echo.
+    var storedFitToken by remember { mutableIntStateOf(0) }
 
     /**
      * Applies [url] to the existing map. Each call bumps a request id, so a style that finishes
@@ -254,11 +281,14 @@ fun WanderLensMap(
     }
 
     // Apply camera changes that did not come from the map itself (controls, follow mode, reset).
-    LaunchedEffect(camera, mapLibreMap) {
+    // [fitToken] is part of the key so an explicit fit re-animates even when the camera is equal.
+    LaunchedEffect(camera, mapLibreMap, fitToken) {
         val map = mapLibreMap ?: return@LaunchedEffect
         if (bridge.isDetached) return@LaunchedEffect
         val applied = bridge.lastAppliedCamera
-        if ((applied != null) && camera.matches(applied)) return@LaunchedEffect
+        val forceFit = fitToken != 0 && storedFitToken != fitToken
+        if (forceFit) storedFitToken = fitToken
+        if (!forceFit && (applied != null) && camera.matches(applied)) return@LaunchedEffect
         // A heading-follow update changes only the bearing. Animating those at the full camera
         // duration would queue overlapping animations, so bearing-only moves use a short one.
         val bearingOnly = applied != null &&
@@ -345,6 +375,29 @@ fun WanderLensMap(
         poiSource.setGeoJson(nearbyPlaces.toPoiFeatureCollection())
     }
 
+    //
+    // Circular photo markers. Only places that both have a resolved URL and are on screen are
+    // drawn, capped at [PHOTO_MARKER_LIMIT]; anything without an image keeps its plain dot, and a
+    // failed download simply does not register an image, so the dot survives.
+    LaunchedEffect(photoMarkers, nearbyPlaces, style) {
+        val loadedStyle = style ?: return@LaunchedEffect
+        val photoSource = loadedStyle.getSourceAs<GeoJsonSource>(PHOTO_SOURCE_ID)
+            ?: return@LaunchedEffect
+        val candidates = nearbyPlaces
+            .filter { photoMarkers[it.id]?.isNotBlank() == true }
+            .take(PHOTO_MARKER_LIMIT)
+        val features = candidates.mapNotNull { place ->
+            val url = photoMarkers[place.id] ?: return@mapNotNull null
+            val imageId = "wanderlens-photo-${place.id}"
+            val bitmap = PhotoMarkerBitmap.load(url, PHOTO_MARKER_PX, MARKER_RING_COLOR)
+                ?: return@mapNotNull null
+            loadedStyle.addImage(imageId, bitmap)
+            Feature.fromGeometry(Point.fromLngLat(place.point.longitude, place.point.latitude))
+                .apply { addStringProperty(PHOTO_IMAGE_PROPERTY, imageId) }
+        }
+        photoSource.setGeoJson(FeatureCollection.fromFeatures(features))
+    }
+
     AndroidView(factory = { mapView }, modifier = modifier)
 }
 
@@ -403,14 +456,16 @@ private class MapMemoryCallbacks(private val mapView: MapView) : ComponentCallba
 private fun addOverlayLayers(loadedStyle: Style) {
     loadedStyle.addSource(GeoJsonSource(ROUTE_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(POI_SOURCE_ID))
+    loadedStyle.addSource(GeoJsonSource(PHOTO_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(ACCURACY_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(HEADING_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(USER_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(SELECTION_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(ITINERARY_ROUTE_SOURCE_ID))
     loadedStyle.addSource(GeoJsonSource(ITINERARY_STOP_SOURCE_ID))
-    // Bottom to top: route lines, POI dots, accuracy area, heading cone, user dot,
-    // itinerary stops, selection pin.
+    // Bottom to top: route lines, POI dots, accuracy area, heading cone, user dot, selection pin,
+    // photo markers, itinerary stops, then the user dot again on the very top so a stop marker
+    // starting at the user's own position can never hide it.
     loadedStyle.addLayer(
         org.maplibre.android.style.layers.LineLayer(ROUTE_LAYER_ID, ROUTE_SOURCE_ID).withProperties(
             PropertyFactory.lineColor(USER_COLOR),
@@ -452,14 +507,6 @@ private fun addOverlayLayers(loadedStyle: Style) {
         ),
     )
     loadedStyle.addLayer(
-        CircleLayer(USER_LAYER_ID, USER_SOURCE_ID).withProperties(
-            PropertyFactory.circleColor(USER_COLOR),
-            PropertyFactory.circleRadius(7f),
-            PropertyFactory.circleStrokeColor(SELECTION_STROKE_COLOR),
-            PropertyFactory.circleStrokeWidth(3f),
-        ),
-    )
-    loadedStyle.addLayer(
         CircleLayer(SELECTION_LAYER_ID, SELECTION_SOURCE_ID).withProperties(
             PropertyFactory.circleColor(SELECTION_COLOR),
             PropertyFactory.circleRadius(8f),
@@ -468,11 +515,31 @@ private fun addOverlayLayers(loadedStyle: Style) {
         ),
     )
     loadedStyle.addLayer(
+        // Photo markers sit above the plain dots: a place with a picture replaces its dot.
+        SymbolLayer(PHOTO_LAYER_ID, PHOTO_SOURCE_ID).withProperties(
+            PropertyFactory.iconImage(Expression.get(PHOTO_IMAGE_PROPERTY)),
+            PropertyFactory.iconSize(0.55f),
+            PropertyFactory.iconAllowOverlap(true),
+            PropertyFactory.iconIgnorePlacement(true),
+        ),
+    )
+    loadedStyle.addLayer(
         CircleLayer(ITINERARY_STOP_LAYER_ID, ITINERARY_STOP_SOURCE_ID).withProperties(
             PropertyFactory.circleColor(ITINERARY_COLOR),
             PropertyFactory.circleRadius(11f),
             PropertyFactory.circleStrokeColor(SELECTION_STROKE_COLOR),
             PropertyFactory.circleStrokeWidth(2f),
+        ),
+    )
+    // The user dot is drawn *after* the itinerary stops, not before. A trip starts at the user's
+    // own position and stop markers are larger (11 px vs 7 px), so drawing the stops last hid
+    // the blue dot behind stop #1 — which read as "the location dot vanished with the route".
+    loadedStyle.addLayer(
+        CircleLayer(USER_DOT_TOP_LAYER_ID, USER_SOURCE_ID).withProperties(
+            PropertyFactory.circleColor(USER_COLOR),
+            PropertyFactory.circleRadius(8f),
+            PropertyFactory.circleStrokeColor(SELECTION_STROKE_COLOR),
+            PropertyFactory.circleStrokeWidth(3f),
         ),
     )
     loadedStyle.addLayer(

@@ -1,26 +1,39 @@
 package com.deradoesstuff.wanderlens.core.navigation
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.deradoesstuff.wanderlens.core.designsystem.InitialsAvatar
+import com.deradoesstuff.wanderlens.core.designsystem.ScreenHeader
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,14 +42,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import androidx.activity.compose.LocalActivity
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import com.deradoesstuff.wanderlens.BuildConfig
+import com.deradoesstuff.wanderlens.feature.onboarding.LocationGateState
+import com.deradoesstuff.wanderlens.feature.onboarding.LocationPermissionGate
+import com.deradoesstuff.wanderlens.core.designsystem.FeatureScreen
 import com.deradoesstuff.wanderlens.core.designsystem.AppThemeMode
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutEmptyState
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
@@ -44,7 +71,18 @@ import com.deradoesstuff.wanderlens.core.designsystem.TactileMotion
 import com.deradoesstuff.wanderlens.core.designsystem.WanderLensIcons
 import com.deradoesstuff.wanderlens.core.designsystem.rememberTactileFeedback
 import com.deradoesstuff.wanderlens.core.location.LocationUpdate
+import com.deradoesstuff.wanderlens.core.prefs.HomeCity
 import com.deradoesstuff.wanderlens.core.prefs.UserPrefs
+import com.deradoesstuff.wanderlens.data.api.AuthClientFactory
+import com.deradoesstuff.wanderlens.data.api.GeoapifyClientFactory
+import com.deradoesstuff.wanderlens.data.api.AiBackendEndpoints
+import com.deradoesstuff.wanderlens.data.local.Workspace
+import com.deradoesstuff.wanderlens.data.repository.BackendAuthRepository
+import com.deradoesstuff.wanderlens.data.repository.DeferredAuthRepository
+import com.deradoesstuff.wanderlens.domain.model.Account
+import com.deradoesstuff.wanderlens.domain.model.AuthState
+import com.deradoesstuff.wanderlens.feature.auth.AuthScreen
+import com.deradoesstuff.wanderlens.feature.auth.AuthViewModel
 import com.deradoesstuff.wanderlens.data.local.WanderLensDatabase
 import com.deradoesstuff.wanderlens.data.location.FusedLocationProviderImpl
 import com.deradoesstuff.wanderlens.data.profile.PreferenceProfileStore
@@ -55,6 +93,7 @@ import com.deradoesstuff.wanderlens.data.repository.RoomLocalDataReset
 import com.deradoesstuff.wanderlens.data.repository.RoomQuestRepository
 import com.deradoesstuff.wanderlens.data.repository.RoomSavedPlaceRepository
 import com.deradoesstuff.wanderlens.data.repository.RoomSavedTripRepository
+import com.deradoesstuff.wanderlens.domain.model.GeocodingResult
 import com.deradoesstuff.wanderlens.domain.model.GuideDestination
 import com.deradoesstuff.wanderlens.domain.model.GuidePlaceOrigin
 import com.deradoesstuff.wanderlens.domain.model.Place
@@ -95,6 +134,144 @@ fun WanderLensApp(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     onThemeModeChange: (AppThemeMode) -> Unit = {},
 ) {
+    val appContext = LocalContext.current.applicationContext
+    val session = remember { AppSession.get(appContext) }
+    // Recreated per workspace, so no screen can read another account's records.
+    val workspaceOwner = remember { WorkspaceOwner() }
+    var guestMode by remember { mutableStateOf(false) }
+    var epoch by remember { mutableLongStateOf(0L) }
+
+    val authViewModel: AuthViewModel = viewModel(
+        factory = AuthViewModel.factory(
+            // The repository is only bound once a backend answers; until then the ViewModel
+            // reports the current state and never fakes an authenticated session.
+            repository = remember { DeferredAuthRepository(session) },
+        ),
+    )
+    LaunchedEffect(Unit) {
+        // One connect attempt at startup; a failure is an offline state, not a sign-out.
+        session.connect()
+        authViewModel.initialize()
+    }
+    val authState by authViewModel.state.collectAsStateWithLifecycle()
+
+    // The signed-in owner releases everything account-owned before another workspace opens.
+    fun releaseWorkspace() {
+        workspaceOwner.clear()
+        WanderLensDatabase.close()
+        epoch++
+    }
+
+    when (val settled = authState.state) {
+        AuthState.Initializing ->
+            FeatureScreen("WanderLens", "Loading", "Opening your workspace…")
+
+        is AuthState.Unauthenticated, is AuthState.SessionExpired ->
+            if (!guestMode) {
+                AuthScreen(
+                    viewModel = authViewModel,
+                    onContinueAsGuest = {
+                        session.useGuestWorkspace()
+                        guestMode = true
+                    },
+                )
+            } else {
+                WorkspaceGate(
+                    session = session,
+                    owner = workspaceOwner,
+                    epoch = epoch,
+                    account = null,
+                    offline = false,
+                    onSignOut = {}, // Guest mode has no session to revoke.
+                    onChangePassword = { guestMode = false },
+                    themeMode = themeMode,
+                    onThemeModeChange = onThemeModeChange,
+                )
+            }
+
+        is AuthState.Authenticated ->
+            WorkspaceGate(
+                session = session,
+                owner = workspaceOwner,
+                epoch = epoch,
+                account = settled.account,
+                offline = settled.offline,
+                onSignOut = {
+                    authViewModel.logout()
+                    guestMode = false
+                    releaseWorkspace()
+                },
+                onChangePassword = { authViewModel.showChangePassword() },
+                themeMode = themeMode,
+                onThemeModeChange = onThemeModeChange,
+            )
+    }
+}
+
+/**
+ * The signed-in (or guest) workspace.
+ *
+ * Wraps the whole feature tree in its own [androidx.lifecycle.ViewModelStoreOwner] so a
+ * sign-out can clear every account-owned ViewModel — cancelling their scopes — *before*
+ * the account's database is closed. Without that, a collector could outlive its database.
+ */
+@Composable
+private fun WorkspaceGate(
+    session: AppSession,
+    owner: WorkspaceOwner,
+    epoch: Long,
+    account: Account?,
+    offline: Boolean,
+    onSignOut: () -> Unit,
+    onChangePassword: () -> Unit,
+    themeMode: AppThemeMode,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+) {
+    val workspace = if (account != null) {
+        Workspace.of(account.workspaceId)
+    } else {
+        Workspace.GUEST
+    }
+    session.bindWorkspace(
+        if (account != null) AuthState.Authenticated(account, offline) else AuthState.Unauthenticated,
+    )
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner provides owner,
+    ) {
+        androidx.compose.runtime.key(epoch) {
+            WanderLensWorkspace(
+                workspace = workspace,
+                account = account,
+                offline = offline,
+                onSignOut = onSignOut,
+                onChangePassword = onChangePassword,
+                themeMode = themeMode,
+                onThemeModeChange = onThemeModeChange,
+            )
+        }
+    }
+}
+
+/** A disposable ViewModel store, so one workspace can release every ViewModel it created. */
+private class WorkspaceOwner : androidx.lifecycle.ViewModelStoreOwner {
+    override val viewModelStore = androidx.lifecycle.ViewModelStore()
+
+    fun clear() {
+        viewModelStore.clear()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WanderLensWorkspace(
+    workspace: Workspace,
+    account: Account?,
+    offline: Boolean,
+    onSignOut: () -> Unit,
+    onChangePassword: () -> Unit,
+    themeMode: AppThemeMode,
+    onThemeModeChange: (AppThemeMode) -> Unit,
+) {
     val nav = rememberNavController()
     val scope = rememberCoroutineScope()
     val entry by nav.currentBackStackEntryAsState()
@@ -117,15 +294,16 @@ fun WanderLensApp(
     // than starting a second itinerary.
     val appContext = LocalContext.current.applicationContext
     // P9: one database instance behind one set of repositories, so every screen reads and
-    // writes the same records. Constructed here because the whole app must share it.
-    val database = remember { WanderLensDatabase.get(appContext) }
+    // writes the same records. P10.1: scoped to this workspace, so account A never reads
+    // account B's rows and the legacy guest data keeps its original file.
+    val database = remember(workspace) { WanderLensDatabase.get(appContext, workspace) }
     val savedPlaces = remember { RoomSavedPlaceRepository(database.savedPlaceDao()) }
     val savedTrips = remember { RoomSavedTripRepository(database.savedTripDao()) }
     val discoveries = remember { RoomDiscoveryRepository(database.discoveryDao()) }
     val journal = remember { RoomJournalRepository(database.journalDao()) }
     val localReset = remember { RoomLocalDataReset(database) }
-    // P9.9: the traveler profile is device-local DataStore state, never an account.
-    val profileStore = remember { PreferenceProfileStore(appContext) }
+    // P9.9: the traveler profile is device-local DataStore state, scoped per workspace.
+    val profileStore = remember(workspace) { PreferenceProfileStore(appContext, workspace) }
     val travelerProfile by profileStore.observeProfile().collectAsStateWithLifecycle(
         initialValue = TravelerProfile(),
     )
@@ -145,6 +323,7 @@ fun WanderLensApp(
         factory = PlannerViewModel.factory(
             repository = BackendAiRepository(
                 configuredBaseUrl = BuildConfig.AI_BACKEND_BASE_URL,
+                defaultLanguage = { travelerProfile.language },
             ),
             locationSource = {
                 val provider = FusedLocationProviderImpl(appContext)
@@ -181,6 +360,47 @@ fun WanderLensApp(
     val prefs = remember { UserPrefs(appContext) }
     var onboarded by remember { mutableStateOf(prefs.onboarded) }
 
+    //
+    // Location gate. An onboarded user who has no location permission is asked again on every
+    // open, because the map is the app and "you are here" is its whole point.
+    //
+    // Two rails make this safe: a *permanent* denial is never asked again through the system
+    // dialog (the OS blocks it, and re-asking is what makes apps feel hostile), and "Not now"
+    // is remembered for this session only, so dismissing it does not silently disable location
+    // for good. The gate is UI only -- it never requests the permission itself.
+    var locationGateDismissed by remember { mutableStateOf(false) }
+    val activity = LocalActivity.current
+
+    val locationManager = remember {
+        appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    }
+    val hasLocationPermission = ContextCompat.checkSelfPermission(
+        appContext,
+        Manifest.permission.ACCESS_FINE_LOCATION,
+    ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
+        appContext,
+        Manifest.permission.ACCESS_COARSE_LOCATION,
+    ) == PackageManager.PERMISSION_GRANTED
+    val isLocationServicesEnabled = locationManager?.let {
+        try {
+            LocationManagerCompat.isLocationEnabled(it)
+        } catch (_: Exception) {
+            it.isProviderEnabled(LocationManager.GPS_PROVIDER) || it.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+    } ?: true
+
+    val locationActive = hasLocationPermission && isLocationServicesEnabled
+    val locationBlocked = !hasLocationPermission && prefs.locationRequested &&
+        activity?.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) == false
+    val locationGate = if (onboarded && !locationActive) {
+        LocationGateState(
+            blocked = locationBlocked,
+            locationServicesOff = hasLocationPermission,
+        )
+    } else {
+        null
+    }
+
     // P9.3: quests, XP and achievements now live in Room, so they survive a process restart.
     val questRepository = remember { RoomQuestRepository(database, database.questDao()) }
     val questViewModel: QuestViewModel = viewModel(
@@ -211,6 +431,9 @@ fun WanderLensApp(
             },
             itineraryStops = { planner.trip.value.draft.places.map { it.displayTitle } },
             initialInterests = prefs.interests,
+            // Preferences seed unticked chips; an explicit selection still wins.
+            preferredLanguage = { travelerProfile.language },
+            preferredInterests = { travelerProfile.interests },
         ),
     )
 
@@ -277,8 +500,45 @@ fun WanderLensApp(
     // dropped there and its Profile action moves into the Explore overlay row.
     val showTopBar = selected != Destination.EXPLORE
 
+    locationGate?.takeUnless { locationGateDismissed }?.let { gate ->
+        LocationPermissionGate(
+            blocked = gate.blocked,
+            locationServicesOff = gate.locationServicesOff,
+            onAllow = {
+                prefs.locationRequested = true
+                locationGateDismissed = true
+            },
+            onNotNow = { locationGateDismissed = true },
+            onCityChosen = { city ->
+                prefs.homeCity = city
+                locationGateDismissed = true
+            },
+            searchCity = { name ->
+                val repo = GeoapifyClientFactory.createPlaceRepository(
+                    context = appContext,
+                    apiKey = BuildConfig.GEOAPIFY_API_KEY,
+                )
+                val result = repo?.searchPlaces("$name, city")
+                if (result is GeocodingResult.Success<List<Place>>) {
+                    result.data.firstOrNull()?.let { place ->
+                        HomeCity(
+                            label = place.displayTitle.ifBlank { name },
+                            latitude = place.point.latitude,
+                            longitude = place.point.longitude,
+                        )
+                    }
+                } else {
+                    null
+                }
+            },
+        )
+        return
+    }
+
     if (!onboarded) {
         OnboardingScreen(
+            // Guests can jump to sign-in; a signed-in account has nothing to switch to.
+            onSignIn = if (account == null) onChangePassword else null,
             onFinish = { picked ->
                 val bounded = picked.take(QuestViewModel.MAX_INTERESTS).toSet()
                 prefs.interests = bounded
@@ -292,6 +552,40 @@ fun WanderLensApp(
                 }
                 onboarded = true
             },
+            // A city picked by hand only sets the map's opening viewport; it is never treated
+            // as a location fix and never triggers a permission request.
+            onFinishWithCity = { picked, city ->
+                val bounded = picked.take(QuestViewModel.MAX_INTERESTS).toSet()
+                prefs.interests = bounded
+                prefs.homeCity = city
+                prefs.onboarded = true
+                questViewModel.setInterests(bounded)
+                if (bounded.isNotEmpty()) {
+                    scope.launch {
+                        profileStore.save(travelerProfile.copy(interests = bounded.toList()))
+                    }
+                }
+                onboarded = true
+            },
+            searchCity = { name ->
+                // Free geocoding through the app's existing Geoapify key; no AI call.
+                val repo = GeoapifyClientFactory.createPlaceRepository(
+                    context = appContext,
+                    apiKey = BuildConfig.GEOAPIFY_API_KEY,
+                )
+                val result = repo?.searchPlaces("$name, city")
+                if (result is GeocodingResult.Success<List<Place>>) {
+                    result.data.firstOrNull()?.let { place ->
+                        HomeCity(
+                            label = place.displayTitle.ifBlank { name },
+                            latitude = place.point.latitude,
+                            longitude = place.point.longitude,
+                        )
+                    }
+                } else {
+                    null
+                }
+            },
         )
         return
     }
@@ -299,70 +593,101 @@ fun WanderLensApp(
     Scaffold(
         topBar = {
             if (showTopBar) {
-                TopAppBar(
-                    title = { Text(selected.label) },
-                    navigationIcon = {
-                        if (selected !in Destination.tabs) {
+                if (selected in Destination.tabs) {
+                    // Figma: large left title, avatar on the right opens Profile. No divider.
+                    ScreenHeader(
+                        title = selected.label,
+                        modifier = Modifier.statusBarsPadding(),
+                    ) {
+                        InitialsAvatar(
+                            name = travelerProfile.displayName.ifBlank { account?.email ?: "Traveler" },
+                            size = 40.dp,
+                            onClick = { open(Destination.PROFILE) },
+                            modifier = Modifier.padding(end = 12.dp),
+                        )
+                    }
+                } else {
+                    // Figma Profile: back arrow, centred title.
+                    CenterAlignedTopAppBar(
+                        title = { Text(selected.label, style = MaterialTheme.typography.titleLarge) },
+                        colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            scrolledContainerColor = MaterialTheme.colorScheme.surface,
+                        ),
+                        navigationIcon = {
                             IconButton(onClick = { nav.popBackStack() }) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                             }
-                        }
-                    },
-                    actions = {
-                        if (selected in Destination.tabs) {
-                            IconButton(onClick = { open(Destination.PROFILE) }) {
-                                Icon(Icons.Default.Person, "Profile")
-                            }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
         },
         bottomBar = {
             if (selected in Destination.tabs) {
                 val haptics = rememberTactileFeedback()
-                NavigationBar {
-                    Destination.tabs.forEach { d ->
-                        val isSelected = selected == d
-                        val iconScale by animateFloatAsState(
-                            targetValue = if (isSelected) 1.15f else 1f,
-                            animationSpec = TactileMotion.popSpring(),
-                            label = "nav-icon-scale-${d.route}",
+                Column {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    NavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 0.dp,
+                    ) {
+                        // Figma nav bar: no indicator pill; selected is ink, the rest grey.
+                        val itemColors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedTextColor = MaterialTheme.colorScheme.primary,
+                            indicatorColor = androidx.compose.ui.graphics.Color.Transparent,
+                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        val iconLift by animateFloatAsState(
-                            targetValue = if (isSelected) -3f else 0f,
-                            animationSpec = TactileMotion.snappySpring(),
-                            label = "nav-icon-lift-${d.route}",
-                        )
-                        NavigationBarItem(
-                            selected = isSelected,
-                            onClick = {
-                                haptics.tick()
-                                nav.navigate(d.route) {
-                                    popUpTo(nav.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
-                            icon = {
-                                Icon(
-                                    imageVector = when (d) {
-                                        Destination.EXPLORE -> WanderLensIcons.Explore
-                                        Destination.PLANNER -> WanderLensIcons.Plan
-                                        Destination.LENS -> WanderLensIcons.Lens
-                                        Destination.QUEST -> WanderLensIcons.Quests
-                                        else -> WanderLensIcons.Journal
-                                    },
-                                    contentDescription = null,
-                                    modifier = Modifier.graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
-                                        translationY = iconLift
-                                    },
-                                )
-                            },
-                            label = { Text(d.label) },
-                        )
+                        Destination.tabs.forEach { d ->
+                            val isSelected = selected == d
+                            val iconScale by animateFloatAsState(
+                                targetValue = if (isSelected) 1.15f else 1f,
+                                animationSpec = TactileMotion.popSpring(),
+                                label = "nav-icon-scale-${d.route}",
+                            )
+                            val iconLift by animateFloatAsState(
+                                targetValue = if (isSelected) -3f else 0f,
+                                animationSpec = TactileMotion.snappySpring(),
+                                label = "nav-icon-lift-${d.route}",
+                            )
+                            NavigationBarItem(
+                                selected = isSelected,
+                                onClick = {
+                                    haptics.tick()
+                                    nav.navigate(d.route) {
+                                        popUpTo(nav.graph.findStartDestination().id) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                colors = itemColors,
+                                icon = {
+                                    Icon(
+                                        imageVector = when (d) {
+                                            Destination.EXPLORE -> WanderLensIcons.Explore
+                                            Destination.PLANNER -> WanderLensIcons.Plan
+                                            Destination.LENS -> WanderLensIcons.Lens
+                                            Destination.QUEST -> WanderLensIcons.Quests
+                                            else -> WanderLensIcons.Journal
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.graphicsLayer {
+                                            scaleX = iconScale
+                                            scaleY = iconScale
+                                            translationY = iconLift
+                                        },
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        d.label,
+                                        style = if (isSelected) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal),
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -633,6 +958,11 @@ fun WanderLensApp(
                         // The About dialog is part of the profile screen itself.
                         open(Destination.PROFILE)
                     },
+                    // P10.1 account settings, shown only for a real account.
+                    account = account,
+                    workspace = workspace,
+                    onChangePassword = onChangePassword,
+                    onSignOut = onSignOut,
                 )
             }
             composable(Destination.GUIDE.route) {

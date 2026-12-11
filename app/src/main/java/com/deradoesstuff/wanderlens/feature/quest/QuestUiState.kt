@@ -37,6 +37,8 @@ data class QuestUiState(
     val notice: String? = null,
     /** Feedback after a completion, cleared on the next action. */
     val rewardMessage: String? = null,
+    /** The quest that just finished, for the full-screen reward moment (Figma frame 10). */
+    val completedQuest: Quest? = null,
     /** Last GPS check-in failure, shown next to the objective. */
     val checkInMessage: String? = null,
     val isSubmittingPhoto: Boolean = false,

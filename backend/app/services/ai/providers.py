@@ -11,7 +11,7 @@ import logging
 from app.config import Settings
 from app.services.ai.circuit import CircuitBreaker
 from app.services.ai.gemini import build_gemini_service
-from app.services.ai.groq import build_groq_service
+from app.services.ai.groq import build_groq_service, build_nutaraline_service
 from app.services.ai.quota_store import QuotaStore
 from app.services.ai.router import ProviderRouter
 
@@ -36,6 +36,7 @@ def build_router(settings: Settings, store: QuotaStore | None = None) -> Provide
     services = {
         "gemini": build_gemini_service,
         "groq": build_groq_service,
+        "nutaraline": build_nutaraline_service,
     }
     # ProviderRouter owns retry and fallback policy, so disable stacked SDK retries
     # on routed providers.

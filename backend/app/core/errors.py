@@ -30,6 +30,14 @@ class ErrorCode:
     METHOD_NOT_ALLOWED = "method_not_allowed"
     INTERNAL_ERROR = "internal_error"
 
+    # --- Authentication (P10.1) ------------------------------------------
+    #: Same answer for a wrong password and an unknown email: no account enumeration.
+    INVALID_CREDENTIALS = "invalid_credentials"
+    EMAIL_ALREADY_REGISTERED = "email_already_registered"
+    UNAUTHENTICATED = "unauthenticated"
+    SESSION_EXPIRED = "session_expired"
+    RATE_LIMITED = "rate_limited"
+
     #: Every configured provider is exhausted or circuit-broken.
     AI_PROVIDERS_UNAVAILABLE = "ai_providers_unavailable"
     #: The caller aborted the request; never retried or re-routed.

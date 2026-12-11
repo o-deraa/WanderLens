@@ -24,6 +24,7 @@ import json
 import logging
 from typing import Any
 
+import httpx
 from groq import AsyncGroq
 from groq import (
     APIConnectionError,
@@ -60,19 +61,28 @@ MIN_OUTPUT_TOKENS = 256
 
 
 class GroqProvider:
-    """Thin, error-mapping wrapper around ``AsyncGroq``."""
+    """Thin, error-mapping wrapper around ``AsyncGroq`` (plain OpenAI-compatible HTTP).
+
+    The SDK is only an HTTP client, so any OpenAI-compatible endpoint can be served
+    through it by passing ``base_url`` -- NUTARALINE reuses this class.
+    """
 
     name = "groq"
+    #: Provider label and key variable used in client-facing error messages.
+    label = "Groq"
+    key_env = "GROQ_API_KEY"
 
     def __init__(
         self,
         *,
         api_key: str,
         model_name: str,
+        base_url: str | None = None,
         timeout_seconds: float = 30.0,
         max_output_tokens: int = 1024,
-        reasoning_effort: str = "low",
+        reasoning_effort: str | None = "low",
         client: AsyncGroq | None = None,
+        http_client: httpx.AsyncClient | None = None,
         max_retries: int = 1,
         vision_model_name: str | None = None,
     ) -> None:
@@ -84,7 +94,12 @@ class GroqProvider:
         self._max_output_tokens = max(max_output_tokens, MIN_OUTPUT_TOKENS)
         self._reasoning_effort = reasoning_effort
         #: The SDK's own retries are disabled; routing owns retry policy.
-        self._client = client or AsyncGroq(api_key=api_key, max_retries=0)
+        self._client = client or AsyncGroq(
+            api_key=api_key,
+            base_url=base_url,
+            max_retries=0,
+            http_client=http_client,
+        )
         self._max_retries = max_retries
 
     @property
@@ -285,7 +300,10 @@ class GroqProvider:
         params = dict(kwargs)
         params.setdefault("model", self._model_name)
         params["max_completion_tokens"] = self._max_output_tokens
-        params["reasoning_effort"] = self._reasoning_effort
+        #: Only sent when configured: a non-reasoning model on an OpenAI-compatible
+        #: proxy may reject an unknown ``reasoning_effort``.
+        if self._reasoning_effort:
+            params["reasoning_effort"] = self._reasoning_effort
         try:
             return await asyncio.wait_for(
                 self._client.chat.completions.create(**params),
@@ -309,7 +327,7 @@ class GroqProvider:
             raise ApiError(
                 429,
                 ErrorCode.AI_QUOTA_EXCEEDED,
-                "The Groq free tier is rate limiting requests"
+                f"The {self.label} free tier is rate limiting requests"
                 + (f"; retry in about {retry_after}s." if retry_after else ". Try again shortly.")
                 + " No paid fallback is enabled.",
                 retryable=True,
@@ -338,7 +356,8 @@ class GroqProvider:
                 raise ApiError(
                     503,
                     ErrorCode.AI_UNAVAILABLE,
-                    "The configured Groq credentials were rejected. Check GROQ_API_KEY.",
+                    f"The configured {self.label} credentials were rejected. "
+                    f"Check {self.key_env}.",
                     fallback_eligible=True,
                 ) from exc
             raise ApiError(
@@ -353,7 +372,7 @@ class GroqProvider:
                 raise ApiError(
                     429,
                     ErrorCode.AI_QUOTA_EXCEEDED,
-                    "The Groq free-tier quota is exhausted.",
+                    f"The {self.label} quota is exhausted.",
                     retryable=True,
                     details={"retry_after_seconds": _retry_after(exc)},
                 ) from exc
@@ -361,7 +380,8 @@ class GroqProvider:
                 raise ApiError(
                     503,
                     ErrorCode.AI_UNAVAILABLE,
-                    "The configured Groq credentials were rejected. Check GROQ_API_KEY.",
+                    f"The configured {self.label} credentials were rejected. "
+                    f"Check {self.key_env}.",
                     fallback_eligible=True,
                 ) from exc
             raise ApiError(
@@ -480,12 +500,17 @@ def _to_model_turn(response: Any) -> ModelTurn:
 
 
 class GroqAiService:
-    """Application-facing Groq service (capability declaration + logging)."""
+    """Application-facing OpenAI-compatible service (name + logging).
+
+    Used for Groq and for NUTARALINE: the wire format is identical, only the name,
+    base URL and model differ.
+    """
 
     name = "groq"
 
-    def __init__(self, provider: GroqProvider) -> None:
+    def __init__(self, provider: GroqProvider, name: str | None = None) -> None:
         self._provider = provider
+        self.name = name or provider.name
 
     @property
     def provider(self) -> GroqProvider:
@@ -507,7 +532,8 @@ class GroqAiService:
             temperature=request.temperature,
         )
         logger.info(
-            "groq.text model=%s prompt_chars=%d total_tokens=%s",
+            "%s.text model=%s prompt_chars=%d total_tokens=%s",
+            self.name,
             result.model,
             len(request.prompt),
             result.usage.total_tokens if result.usage else None,
@@ -519,7 +545,8 @@ class GroqAiService:
     ) -> StructuredGenerationResult:
         result = await self._provider.generate_structured(request)
         logger.info(
-            "groq.structured model=%s schema=%s total_tokens=%s",
+            "%s.structured model=%s schema=%s total_tokens=%s",
+            self.name,
             result.model,
             request.response_model.__name__,
             result.usage.total_tokens if result.usage else None,
@@ -529,7 +556,8 @@ class GroqAiService:
     async def tool_turn(self, request: ToolTurnRequest) -> ModelTurn:
         turn = await self._provider.generate_turn(request)
         logger.info(
-            "groq.tool_turn model=%s tool_calls=%d exchanges=%d total_tokens=%s",
+            "%s.tool_turn model=%s tool_calls=%d exchanges=%d total_tokens=%s",
+            self.name,
             self._provider.model_name,
             len(turn.tool_calls),
             len(request.exchanges),
@@ -547,7 +575,8 @@ class GroqAiService:
         result = await self._provider.generate_multimodal(request)
         # Image content is never logged: only the shape of the request and token usage.
         logger.info(
-            "groq.vision model=%s images=%d total_tokens=%s",
+            "%s.vision model=%s images=%d total_tokens=%s",
+            self.name,
             result.model,
             len(request.images),
             result.usage.total_tokens if result.usage else None,
@@ -556,9 +585,11 @@ class GroqAiService:
 
 
 class UnavailableGroqService:
-    """Stand-in when ``GROQ_API_KEY`` is absent (fallback simply never engages)."""
+    """Stand-in when the API key is absent (the router then uses the other provider)."""
 
     name = "groq"
+    label = "Groq"
+    key_env = "GROQ_API_KEY"
 
     def __init__(self, model_name: str) -> None:
         self._model_name = model_name
@@ -575,7 +606,8 @@ class UnavailableGroqService:
         return ApiError(
             503,
             ErrorCode.AI_UNAVAILABLE,
-            "The Groq fallback is not configured: set GROQ_API_KEY in backend/.env.",
+            f"The {self.label} provider is not configured: set {self.key_env} in "
+            "backend/.env.",
             fallback_eligible=True,
         )
 
@@ -618,4 +650,63 @@ def build_groq_service(settings: Settings) -> GroqAiService | UnavailableGroqSer
         vision_model_name=settings.groq_vision_model,
     )
     return GroqAiService(provider)
+
+# --- NUTARALINE --------------------------------------------------------------
+# NUTARALINE exposes an OpenAI-compatible API, so the same SDK client and the same
+# request shapes are used; only the base URL, name and models differ.
+
+class _DropOpenAiPrefix(httpx.AsyncClient):
+    """The ``groq`` SDK always posts to ``/openai/v1/chat/completions``; NUTARALINE
+    serves ``/v1/chat/completions``, so the extra segment is dropped.
+    """
+
+    async def send(self, request: httpx.Request, **kwargs: Any) -> httpx.Response:
+        request.url = request.url.copy_with(
+            path=request.url.path.replace("/openai/v1", "", 1)
+        )
+        return await super().send(request, **kwargs)
+
+
+class NutaralineProvider(GroqProvider):
+    """NUTARALINE provider. No ``reasoning_effort`` is sent: it is not universal."""
+
+    name = "nutaraline"
+    label = "NUTARALINE"
+    key_env = "NUTARALINE_API_KEY"
+
+    def __init__(self, *, reasoning_effort: str | None = None, **kwargs: Any) -> None:
+        #: httpx defaults to 5s; honour the configured per-request timeout instead.
+        kwargs.setdefault(
+            "http_client",
+            _DropOpenAiPrefix(timeout=kwargs.get("timeout_seconds", 30.0)),
+        )
+        super().__init__(reasoning_effort=reasoning_effort, **kwargs)
+
+class UnavailableNutaralineService(UnavailableGroqService):
+    """Stand-in when ``NUTARALINE_API_KEY`` is absent (routing falls back to Gemini)."""
+
+    name = "nutaraline"
+    label = "NUTARALINE"
+    key_env = "NUTARALINE_API_KEY"
+
+def build_nutaraline_service(
+    settings: Settings,
+) -> GroqAiService | UnavailableNutaralineService:
+    """Construct the NUTARALINE service, or an unavailable stand-in if unconfigured."""
+    api_key = settings.nutaraline_key
+    if not api_key:
+        logger.warning(
+            "NUTARALINE_API_KEY is not set; the NUTARALINE provider is unavailable."
+        )
+        return UnavailableNutaralineService(settings.nutaraline_model)
+
+    provider = NutaralineProvider(
+        api_key=api_key,
+        base_url=settings.nutaraline_base_url,
+        model_name=settings.nutaraline_model,
+        timeout_seconds=settings.nutaraline_timeout_seconds,
+        max_output_tokens=settings.nutaraline_max_output_tokens,
+        reasoning_effort=None,
+    )
+    return GroqAiService(provider, name="nutaraline")
 

@@ -1,5 +1,11 @@
 package com.deradoesstuff.wanderlens.feature.planner
 
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -66,10 +72,12 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.deradoesstuff.wanderlens.BuildConfig
 import com.deradoesstuff.wanderlens.core.location.LocationUpdate
+import com.deradoesstuff.wanderlens.core.permissions.LocationPermissionState
 import com.deradoesstuff.wanderlens.data.location.FusedLocationProviderImpl
 import com.deradoesstuff.wanderlens.data.repository.BackendAiRepository
 import com.deradoesstuff.wanderlens.domain.model.AiError
@@ -81,7 +89,6 @@ import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.ItineraryOverlay
 import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
 import com.deradoesstuff.wanderlens.domain.model.VerifiedPlace
-import com.deradoesstuff.wanderlens.domain.model.isRetryable
 import com.deradoesstuff.wanderlens.domain.model.isRetryable
 import com.deradoesstuff.wanderlens.domain.model.userFacingMessage
 import kotlinx.coroutines.flow.first
@@ -110,6 +117,18 @@ fun PlannerScreen(
     val trip by viewModel.trip.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     val keyboard = LocalSoftwareKeyboardController.current
+    val context = LocalContext.current
+
+    // Switching "Share location" on must ask the system first: without this request the switch
+    // flipped on but every fix was refused, so the Planner reported "no fix available".
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) { results ->
+        viewModel.onShareLocationChange(
+            results[LocationPermissionState.PERMISSION_FINE_LOCATION] == true ||
+                results[LocationPermissionState.PERMISSION_COARSE_LOCATION] == true,
+        )
+    }
 
     // Keep the newest message visible without hijacking manual scrolling.
     LaunchedEffect(state.messages.size, state.isSending) {
@@ -248,7 +267,20 @@ fun PlannerScreen(
                 viewModel.send()
             },
             onCancel = viewModel::cancel,
-            onShareLocationChange = viewModel::onShareLocationChange,
+            onShareLocationChange = { enabled ->
+                if (!enabled) {
+                    viewModel.onShareLocationChange(false)
+                } else if (context.hasLocationPermission()) {
+                    viewModel.onShareLocationChange(true)
+                } else {
+                    permissionLauncher.launch(
+                        arrayOf(
+                            LocationPermissionState.PERMISSION_FINE_LOCATION,
+                            LocationPermissionState.PERMISSION_COARSE_LOCATION,
+                        ),
+                    )
+                }
+            },
         )
     }
 }
@@ -390,17 +422,22 @@ private fun EmptyState(
 
 @Composable
 private fun PendingRow() {
+    // Figma frame 14: thinking Scout, status line, shimmering skeleton where the reply will land.
     Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
     ) {
         ScoutAvatar(size = 32.dp, mood = ScoutMood.Thinking, animated = true)
         Spacer(Modifier.width(8.dp))
-        Text(
-            "Consulting verified map data…",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Consulting verified map data…",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(10.dp))
+            com.deradoesstuff.wanderlens.core.designsystem.SkeletonLines(Modifier.fillMaxWidth())
+        }
     }
 }
 
@@ -408,8 +445,17 @@ private fun PendingRow() {
 @Composable
 private fun MessageBlock(message: AiMessage) {
     val isUser = message.role == AiRole.USER
+    // New messages rise and fade in from their own side.
+    val enter = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) { enter.animateTo(1f, androidx.compose.animation.core.tween(280)) }
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                alpha = enter.value
+                translationY = (1f - enter.value) * 24f
+                translationX = (1f - enter.value) * (if (isUser) 24f else -24f)
+            },
         horizontalAlignment = if (isUser) Alignment.End else Alignment.Start,
     ) {
         Row(
@@ -421,10 +467,17 @@ private fun MessageBlock(message: AiMessage) {
             if (!isUser) ScoutAvatar(size = 32.dp)
             Surface(
                 color = if (isUser) {
-                    MaterialTheme.colorScheme.primaryContainer
+                    MaterialTheme.colorScheme.primary
                 } else {
-                    MaterialTheme.colorScheme.surfaceVariant
+                    // Figma: Scout's replies sit on the page, no bubble.
+                    androidx.compose.ui.graphics.Color.Transparent
                 },
+                contentColor = if (isUser) {
+                    MaterialTheme.colorScheme.onPrimary
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                border = null,
                 shape = RoundedCornerShape(
                     topStart = 16.dp,
                     topEnd = 16.dp,
@@ -702,7 +755,7 @@ private fun InputBar(
                             modifier = Modifier.weight(1f),
                             placeholder = {
                                 Text(
-                                    "Ask about places, food or routes…",
+                                    "Tweak the plan…",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             },
@@ -802,4 +855,15 @@ private fun defaultPlannerViewModel(): PlannerViewModel {
         ),
     )
 }
+
+/** True when either foreground location permission is already granted. */
+private fun Context.hasLocationPermission(): Boolean =
+    ContextCompat.checkSelfPermission(
+        this,
+        LocationPermissionState.PERMISSION_FINE_LOCATION,
+    ) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(
+            this,
+            LocationPermissionState.PERMISSION_COARSE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
 

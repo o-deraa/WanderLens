@@ -120,6 +120,10 @@ dependencies {
     implementation(libs.room.runtime)
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
+    // P10 UI: destination photos. `coil` (not only coil-compose) supplies the OkHttp network
+    // fetcher; without it an https:// image has no loader and silently shows the error slot.
+    implementation(libs.coil)
+    implementation(libs.coil.compose)
     debugImplementation(libs.compose.tooling)
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)

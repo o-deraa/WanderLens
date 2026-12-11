@@ -16,10 +16,13 @@ import com.deradoesstuff.wanderlens.core.designsystem.AppThemeMode
 import com.deradoesstuff.wanderlens.core.designsystem.WanderLensTheme
 import com.deradoesstuff.wanderlens.core.navigation.WanderLensApp
 import com.deradoesstuff.wanderlens.core.prefs.UserPrefs
+import com.deradoesstuff.wanderlens.data.image.WanderImageLoader
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Before any composable: Wikimedia refuses requests without a descriptive User-Agent.
+        WanderImageLoader.install(this)
         enableEdgeToEdge()
         setContent {
             val prefs = remember { UserPrefs(applicationContext) }

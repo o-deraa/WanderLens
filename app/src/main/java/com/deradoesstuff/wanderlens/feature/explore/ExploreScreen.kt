@@ -113,8 +113,10 @@ import com.deradoesstuff.wanderlens.core.navigation.ExploreRequest
 import com.deradoesstuff.wanderlens.core.navigation.ItineraryMapRequest
 import com.deradoesstuff.wanderlens.domain.model.GeoPoint
 import com.deradoesstuff.wanderlens.domain.model.ItineraryOverlay
+import com.deradoesstuff.wanderlens.data.image.PlaceImages
 import com.deradoesstuff.wanderlens.domain.model.Place
 import com.deradoesstuff.wanderlens.domain.model.PlaceCategory
+import com.deradoesstuff.wanderlens.domain.model.PlaceImage
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -164,6 +166,17 @@ fun ExploreScreen(
         RotationVectorHeadingProvider(context.applicationContext)
     }
     val declinationProvider = remember { GeomagneticDeclinationProvider() }
+    // The city picked during onboarding only decides where the map opens; it is never a fix and
+    // is never shown as "you are here".
+    val homeCity = remember { com.deradoesstuff.wanderlens.core.prefs.UserPrefs(context.applicationContext).homeCity }
+    val initialCamera = remember(homeCity) {
+        homeCity?.let {
+            com.deradoesstuff.wanderlens.core.map.MapCameraState.of(
+                target = GeoPoint(it.latitude, it.longitude),
+                zoom = 12.0,
+            )
+        }
+    }
     val factory = remember(context) {
         val placeRepo = com.deradoesstuff.wanderlens.data.api.GeoapifyClientFactory.createPlaceRepository(
             context = context.applicationContext,
@@ -180,6 +193,7 @@ fun ExploreScreen(
             declinationProvider = declinationProvider,
             placeRepository = placeRepo,
             routingRepository = routingRepo,
+            initialCamera = initialCamera,
         )
     }
     val vm: ExploreViewModel = viewModel(factory = factory)
@@ -234,6 +248,32 @@ fun ExploreScreen(
     val routeState by vm.routeState.collectAsStateWithLifecycle()
     val uiMode by vm.uiMode.collectAsStateWithLifecycle()
     val itineraryOverlay by vm.itineraryOverlay.collectAsStateWithLifecycle()
+    val fitToken by vm.fitRequests.collectAsStateWithLifecycle()
+    val currentStopId by vm.currentStopId.collectAsStateWithLifecycle()
+
+    // Destination photos are resolved lazily and shared by the markers, the nearby cards and the
+    // place details. A place with no resolved image simply keeps its plain dot / placeholder.
+    val images = remember { PlaceImages(context.applicationContext) }
+    val placeImages = remember {
+        androidx.compose.runtime.mutableStateMapOf<String, PlaceImage>()
+    }
+    // Landmarks first: a photo marker on a famous sight is worth more than one on a kiosk.
+    val markerCandidates = remember(nearbyPlaces, selectedPlace) {
+        (nearbyPlaces + listOfNotNull(selectedPlace))
+            .distinctBy { it.id }
+            .sortedBy { if (it.category == PlaceCategory.TOURISM) 0 else 1 }
+            .take(30)
+    }
+    LaunchedEffect(markerCandidates.map { it.id }) {
+        markerCandidates.forEach { place ->
+            if (placeImages.containsKey(place.id)) return@forEach
+            val image = images.imageFor(place.id, place.displayTitle, place.city) ?: return@forEach
+            placeImages[place.id] = image
+        }
+    }
+    val photoMarkers = remember(placeImages.toMap()) {
+        placeImages.mapValues { (_, image) -> image.thumbnailUrl.ifBlank { image.url } }
+    }
 
     var permission by remember { mutableStateOf<LocationPermissionState>(LocationPermissionState.Unknown) }
 
@@ -288,7 +328,14 @@ fun ExploreScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val compact = maxHeight < CompactHeightThreshold
-        val peekHeight = if (compact) SheetPeekHeightCompact else SheetPeekHeight
+        // Route mode owns the bottom of the screen: the peek bar would sit under the route panel
+        // and steal its touches, so the sheet collapses to nothing while a route is shown.
+        val routeMode = itineraryOverlay != null
+        val peekHeight = if (routeMode) {
+            0.dp
+        } else {
+            if (compact) SheetPeekHeightCompact else SheetPeekHeight
+        }
         val sheetMaxHeight = maxHeight * SheetMaxHeightFraction
 
         // Measured, not guessed: the sheet reports its full height, which is exactly how far up
@@ -305,10 +352,11 @@ fun ExploreScreen(
         BottomSheetScaffold(
             scaffoldState = scaffoldState,
             sheetPeekHeight = peekHeight,
+            // The sheet stays collapsed in route mode; swiping it up would cover the route panel.
+            sheetSwipeEnabled = !routeMode,
             sheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
             sheetContainerColor = MaterialTheme.colorScheme.surface,
             sheetDragHandle = null,
-            sheetSwipeEnabled = true,
             containerColor = Color.Transparent,
             sheetContent = {
                 ExploreSheet(
@@ -352,6 +400,7 @@ fun ExploreScreen(
                     onResetRegion = vm::resetToFallbackRegion,
                     onSavePlace = onSavePlace,
                     savedPlaceIds = savedPlaceIds,
+                    placeImages = placeImages.toMap(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = sheetMaxHeight)
@@ -369,6 +418,8 @@ fun ExploreScreen(
                     route = route,
                     itinerary = itineraryOverlay,
                     nearbyPlaces = nearbyPlaces,
+                    photoMarkers = photoMarkers,
+                    fitToken = fitToken,
                     onCameraIdle = vm::onMapCameraIdle,
                     onMapTap = vm::onMapTap,
                     onUserMapInteraction = vm::onMapUserInteraction,
@@ -410,15 +461,7 @@ fun ExploreScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
 
-                    itineraryOverlay?.let { overlay ->
-                        ItineraryRouteCard(
-                            overlay = overlay,
-                            onFit = vm::fitItinerary,
-                            onClear = vm::clearItinerary,
-                            onBackToTrip = onReturnToTrip,
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                        )
-                    }
+
 
                     location.banner()?.let { banner ->
                         LocationBannerCard(
@@ -456,23 +499,52 @@ fun ExploreScreen(
                     }
                 }
 
-                // Bottom cluster: rides on top of the sheet, whatever its height.
-                LocateMeButton(
-                    isFollowing = follow.isFollowing,
-                    enabled = location.canLocate,
-                    onClick = vm::locateMe,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 12.dp, bottom = bottomInset + 12.dp),
-                )
+                // Route mode: a real bottom panel over the map, not a card floating above it
+                // with a hand-drawn preview. The map itself is the route view.
+                itineraryOverlay?.let { overlay ->
+                    RouteModePanel(
+                        overlay = overlay,
+                        currentStopId = currentStopId,
+                        images = placeImages.toMap(),
+                        attribution = mapLayer.attribution,
+                        onAttributionClick = { context.openWebPage(mapLayer.copyrightUrl) },
+                        onBack = onReturnToTrip,
+                        onClear = vm::clearItinerary,
+                        onStart = vm::startRoute,
+                        onSelectStop = vm::selectRouteStop,
+                        // Guidance stays in this app: the panel reports the live straight-line
+                        // distance to the stop the user is heading to.
+                        distanceToCurrentMeters = currentStopId
+                            ?.let { id -> overlay.stops.firstOrNull { it.placeId == id } }
+                            ?.let { stop -> location.activeFix?.point?.distanceMetersTo(stop.point) },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = bottomInset),
+                    )
+                }
 
-                AttributionChip(
-                    text = mapLayer.attribution,
-                    onClick = { context.openWebPage(mapLayer.copyrightUrl) },
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(start = 12.dp, bottom = bottomInset + 12.dp),
-                )
+                // Bottom cluster: rides on top of the sheet, whatever its height.
+                // Hidden in route mode: the route panel occupies the bottom of the screen, and
+                // drawing these after it put the locate button and attribution chip on top of
+                // the panel's own buttons.
+                if (!routeMode) {
+                    LocateMeButton(
+                        isFollowing = follow.isFollowing,
+                        enabled = location.canLocate,
+                        onClick = vm::locateMe,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 12.dp, bottom = bottomInset + 12.dp),
+                    )
+
+                    AttributionChip(
+                        text = mapLayer.attribution,
+                        onClick = { context.openWebPage(mapLayer.copyrightUrl) },
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 12.dp, bottom = bottomInset + 12.dp),
+                    )
+                }
 
                 when (val state = mapLoadState) {
                     is UiState.Loading -> MapStatusOverlay(
@@ -535,13 +607,12 @@ private fun SearchBar(
 ) {
     Column(modifier = modifier) {
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = CircleShape,
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 3.dp,
-            shadowElevation = 3.dp,
+            shadowElevation = 6.dp,
         ) {
             Row(
-                modifier = Modifier.heightIn(min = 48.dp).padding(start = 14.dp, end = 6.dp),
+                modifier = Modifier.heightIn(min = 52.dp).padding(start = 18.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -553,8 +624,8 @@ private fun SearchBar(
                 Box(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                     if (query.isEmpty()) {
                         Text(
-                            text = "Search places...",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "Where to in Surabaya?",
+                            style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                         )
@@ -1047,6 +1118,8 @@ private fun ExploreSheet(
     onResetRegion: () -> Unit,
     onSavePlace: (Place) -> Unit,
     savedPlaceIds: Set<String>,
+    /** Place id → resolved photo, shared with the map markers. */
+    placeImages: Map<String, PlaceImage> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier) {
@@ -1140,6 +1213,7 @@ private fun ExploreSheet(
                                 selectedCategory = selectedCategory,
                                 nearbyPlaces = nearbyPlaces,
                                 nearbyRadiusMeters = nearbyRadiusMeters,
+                                placeImages = placeImages,
                                 onSetNearbyRadius = onSetNearbyRadius,
                                 onSelectPlace = onSelectPlace,
                                 onCloseMode = onCloseMode,
@@ -1150,6 +1224,7 @@ private fun ExploreSheet(
                                 selectedPlace = selectedPlace,
                                 selectedPoint = selectedPoint,
                                 headingSummary = headingSummary,
+                                image = selectedPlace?.let { placeImages[it.id] },
                                 onClearSelection = onClearSelection,
                                 onResetRegion = onResetRegion,
                                 onGuide = onGuide,
@@ -1247,18 +1322,25 @@ private fun ExploreDefaultContent(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (selectedPoint == null && selectedPlace == null) {
+            // Figma sheet heading, then the two ways into the day.
+            Text("Where to today?", style = MaterialTheme.typography.headlineSmall)
             Text(
-                text = "Tap anywhere on the map or search to discover places and coordinates.",
-                style = MaterialTheme.typography.bodySmall,
+                text = "Tap the map or search to find a place.",
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onPlanner, modifier = Modifier.weight(1f)) {
-                    Text("AI Planner")
-                }
-                OutlinedButton(onClick = { onGuide(null) }, modifier = Modifier.weight(1f)) {
-                    Text("Tour Guide")
-                }
+                com.deradoesstuff.wanderlens.core.designsystem.PrimaryButton(
+                    text = "Plan my day",
+                    icon = com.deradoesstuff.wanderlens.core.designsystem.WanderLensIcons.Sparkle,
+                    onClick = onPlanner,
+                    modifier = Modifier.weight(1f),
+                )
+                com.deradoesstuff.wanderlens.core.designsystem.SecondaryButton(
+                    text = "Tour guide",
+                    onClick = { onGuide(null) },
+                    modifier = Modifier.weight(1f),
+                )
             }
         } else if (selectedPlace != null) {
             // Compact photo card matching Figma's Explore peek card for a focused place.
@@ -1300,9 +1382,12 @@ private fun ExploreDefaultContent(
                 }
             }
             // A selected place is the guide's destination; the guide reads provider data.
-            OutlinedButton(onClick = { onGuide(selectedPlace) }, modifier = Modifier.fillMaxWidth()) {
-                Text("Tour Guide · ${selectedPlace.displayTitle}")
-            }
+            com.deradoesstuff.wanderlens.core.designsystem.PrimaryButton(
+                text = "Tour guide · ${selectedPlace.displayTitle}",
+                icon = com.deradoesstuff.wanderlens.core.designsystem.WanderLensIcons.Sparkle,
+                onClick = { onGuide(selectedPlace) },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
         Text(
             text = headingSummary,
@@ -1497,7 +1582,7 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-private fun Context.openAppSettings() {
+internal fun Context.openAppSettings() {
     val intent = Intent(
         Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
         Uri.fromParts("package", packageName, null),
@@ -1505,7 +1590,7 @@ private fun Context.openAppSettings() {
     runCatching { startActivity(intent) }
 }
 
-private fun Context.openLocationSettings() {
+internal fun Context.openLocationSettings() {
     val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { startActivity(intent) }
@@ -1517,3 +1602,4 @@ private fun Context.openWebPage(url: String) {
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { startActivity(intent) }
 }
+

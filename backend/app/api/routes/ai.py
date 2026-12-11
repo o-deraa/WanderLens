@@ -82,8 +82,8 @@ from app.services.vision.restaurants import RestaurantFinder
 router = APIRouter(prefix="/ai", tags=["ai"])
 
 _UNAVAILABLE_REASON = (
-    "No AI provider is configured (GEMINI_API_KEY / GROQ_API_KEY missing). AI "
-    "features are disabled; no content is fabricated."
+    "No AI provider is configured (NUTARALINE_API_KEY / GEMINI_API_KEY / "
+    "GROQ_API_KEY missing). AI features are disabled; no content is fabricated."
 )
 
 
