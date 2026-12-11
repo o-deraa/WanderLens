@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -106,6 +107,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -115,8 +117,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.deradoesstuff.wanderlens.core.designsystem.PlaceImageBox
+import com.deradoesstuff.wanderlens.data.image.PlaceImages
 import com.deradoesstuff.wanderlens.domain.model.Achievement
 import com.deradoesstuff.wanderlens.domain.model.Place
+import com.deradoesstuff.wanderlens.domain.model.PlaceImage
 import com.deradoesstuff.wanderlens.domain.model.PlaceRecommendation
 import com.deradoesstuff.wanderlens.domain.model.Quest
 import com.deradoesstuff.wanderlens.domain.model.QuestCategory
@@ -157,6 +162,20 @@ fun QuestScreen(
     var photoObjective by remember { mutableStateOf<Pair<String, QuestObjective>?>(null) }
 
     val openQuest = state.quests.firstOrNull { it.id == openQuestId }
+
+    // Destination photos for the quest rows. Only quests whose place the provider actually
+    // resolved get one: an unresolved destination has no place record, so no photo is claimed.
+    val context = LocalContext.current
+    val images = remember { PlaceImages(context.applicationContext) }
+    val questImages = remember { androidx.compose.runtime.mutableStateMapOf<String, PlaceImage>() }
+    LaunchedEffect(state.quests.map { it.id }) {
+        state.quests.forEach { quest ->
+            val place = quest.providerDestination ?: return@forEach
+            if (questImages.containsKey(quest.id)) return@forEach
+            images.imageFor(place.id, place.displayTitle, place.city)
+                ?.let { questImages[quest.id] = it }
+        }
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -259,6 +278,28 @@ fun QuestScreen(
                 Spacer(Modifier.height(12.dp))
                 AchievementGrid(state.profile.unlockedAchievements)
             }
+            //
+            // Destination stamps are *derived*: one per completed quest whose destination the
+            // provider actually resolved. Nothing is granted here and no stamp exists for a
+            // quest that was never completed — the list is a view of the same records.
+            val stamps = state.completed.filter { it.providerDestination != null }
+            if (stamps.isNotEmpty()) {
+                item {
+                    Spacer(Modifier.height(24.dp))
+                    SectionLabel("Destination stamps")
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "One stamp per completed quest destination.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    DestinationStamps(
+                        stamps = stamps,
+                        imageOf = { quest -> questImages[quest.id] },
+                    )
+                }
+            }
         } else {
             state.emptyMessage?.let { message ->
                 item {
@@ -288,6 +329,7 @@ fun QuestScreen(
                     index = index,
                     onOpen = { openQuestId = quest.id },
                     modifier = Modifier.animateItem(),
+                    image = questImages[quest.id],
                 )
             }
         }
@@ -484,9 +526,21 @@ private fun DiscoverCard(state: QuestUiState, viewModel: QuestViewModel) {
 
 // ---------------------------------------------------------------------------------- quests
 
-/** Figma quest row: tile, title, one-line description, +XP, objective progress bar. */
+/**
+ * Figma quest row: tile, title, one-line description, +XP, objective progress bar.
+ *
+ * [image] is the destination photo when the quest has a provider-resolved destination. Without
+ * one the category glyph stays — a generic picture would read as evidence of a place the user
+ * has not visited, which quests must never imply.
+ */
 @Composable
-private fun QuestRow(quest: Quest, index: Int, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+private fun QuestRow(
+    quest: Quest,
+    index: Int,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier,
+    image: PlaceImage? = null,
+) {
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(50L * index.coerceAtMost(8))
@@ -517,7 +571,18 @@ private fun QuestRow(quest: Quest, index: Int, onOpen: () -> Unit, modifier: Mod
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(WanderLensIcons.forCategory(quest.category), contentDescription = null, modifier = Modifier.size(26.dp))
+                PlaceImageBox(
+                    image = image,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    fallback = {
+                        Icon(
+                            WanderLensIcons.forCategory(quest.category),
+                            contentDescription = null,
+                            modifier = Modifier.size(26.dp),
+                        )
+                    },
+                )
             }
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -566,6 +631,63 @@ private fun QuestRow(quest: Quest, index: Int, onOpen: () -> Unit, modifier: Mod
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
+
+/**
+ * Destination stamps: the completed quest's own destination photo, in a round frame.
+ *
+ * A stamp exists only for a real completion record. When no photo resolved, the stamp falls back
+ * to the category glyph rather than a generic picture of somewhere the user never went.
+ */
+@Composable
+private fun DestinationStamps(
+    stamps: List<Quest>,
+    imageOf: (Quest) -> PlaceImage?,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        stamps.chunked(4).forEach { row ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                row.forEach { quest ->
+                    Column(
+                        Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape),
+                        ) {
+                            PlaceImageBox(
+                                image = imageOf(quest),
+                                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                                contentScale = ContentScale.Crop,
+                                fallback = {
+                                    Icon(
+                                        WanderLensIcons.forCategory(quest.category),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                },
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            quest.providerDestination?.displayTitle ?: quest.title,
+                            style = MaterialTheme.typography.labelSmall,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
     }
 }
 

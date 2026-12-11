@@ -22,6 +22,9 @@ ksp = "2.3.15"
 # Room's real SQLite needs the Android framework on the JVM test classpath.
 robolectric = "4.18.1"
 androidxTest = "1.7.0"
+# P10 UI: image loading for place photos (Wikimedia Commons, free).
+# Coil 2.x, not 3.x: Coil 3.7 requires compileSdk 37 and this project compiles against 36.
+coil = "2.7.0"
 
 [libraries]
 core-ktx = { module = "androidx.core:core-ktx", version.ref = "core" }
@@ -56,6 +59,10 @@ room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
 room-testing = { module = "androidx.room:room-testing", version.ref = "room" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTest" }
+# The full artifact, not coil-compose alone: `coil-compose` only pulls coil-base, which has
+# NO network fetcher, so every https:// image silently fell into its error slot.
+coil = { module = "io.coil-kt:coil", version.ref = "coil" }
+coil-compose = { module = "io.coil-kt:coil-compose", version.ref = "coil" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -1,9 +1,6 @@
 package com.deradoesstuff.wanderlens.feature.onboarding
 
 import androidx.activity.compose.BackHandler
-import android.Manifest
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -36,6 +33,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -50,6 +48,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,7 +75,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -84,11 +85,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.deradoesstuff.wanderlens.R
 import com.deradoesstuff.wanderlens.core.designsystem.PrimaryButton
+import com.deradoesstuff.wanderlens.core.designsystem.SecondaryButton
 import com.deradoesstuff.wanderlens.core.designsystem.WanderChip
 import com.deradoesstuff.wanderlens.core.designsystem.WanderLensIcons
+import com.deradoesstuff.wanderlens.core.prefs.HomeCity
 import com.deradoesstuff.wanderlens.domain.model.QuestCategory
+import com.deradoesstuff.wanderlens.feature.explore.openAppSettings
 import com.deradoesstuff.wanderlens.feature.quest.QuestViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val InterestSetSaver: Saver<Set<QuestCategory>, List<String>> = Saver(
     save = { set -> set.map { it.name } },
@@ -104,11 +109,19 @@ private val InterestSetSaver: Saver<Set<QuestCategory>, List<String>> = Saver(
  * consumes; the Figma pace and budget controls are left out until something reads them. The
  * location step is a priming screen: the system dialog only appears when the user taps
  * "Allow location", and any answer (or "Not now") finishes onboarding just the same.
+ *
+ * The location step can also hand back a city the user picked by hand. That is not a location
+ * fix: it only decides where the map opens, which is why it is a separate value and never
+ * written into the location plumbing.
  */
 @Composable
 fun OnboardingScreen(
     onFinish: (Set<QuestCategory>) -> Unit,
     modifier: Modifier = Modifier,
+    /** City chosen by hand; null when the user skipped the step. */
+    onFinishWithCity: ((Set<QuestCategory>, HomeCity?) -> Unit)? = null,
+    /** Look up a city name through the geocoder; returns null when nothing matched. */
+    searchCity: (suspend (String) -> HomeCity?)? = null,
     /** Shown as "I already have an account" on Welcome; null hides the link. */
     onSignIn: (() -> Unit)? = null,
 ) {
@@ -149,7 +162,18 @@ fun OnboardingScreen(
                     },
                     onNext = { step = 2 },
                 )
-                else -> LocationStep(onDone = { onFinish(interests) })
+                else -> LocationStep(
+                    onDone = { city ->
+                        // The city only sets the opening viewport; the chosen categories are
+                        // what the quest board actually reads.
+                        if (onFinishWithCity != null) {
+                            onFinishWithCity(interests, city)
+                        } else {
+                            onFinish(interests)
+                        }
+                    },
+                    searchCity = searchCity,
+                )
             }
         }
         }
@@ -302,173 +326,16 @@ private fun InterestsStep(
 // ---------------------------------------------------------------------- 03 Location priming
 
 @Composable
-private fun LocationStep(onDone: () -> Unit) {
-    // The system dialog appears only after this explicit tap; any answer finishes onboarding.
-    val launcher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { onDone() }
-
-    Box(Modifier.fillMaxSize()) {
-        MapIllustration(Modifier.fillMaxWidth().height(520.dp))
-        // Fade the map into the page background.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(520.dp)
-                .background(
-                    Brush.verticalGradient(
-                        0.55f to Color.Transparent,
-                        1f to MaterialTheme.colorScheme.background,
-                    ),
-                ),
-        )
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 28.dp, vertical = 20.dp),
-        ) {
-            Text("See what’s around you", style = MaterialTheme.typography.headlineMedium)
-            Spacer(Modifier.height(16.dp))
-            PrimingRow(WanderLensIcons.Gem, "Find hidden gems within walking distance")
-            PrimingRow(WanderLensIcons.Quests, "Check in to side quests when you arrive")
-            PrimingRow(WanderLensIcons.Lock, "Only while the app is open. Never sold, never in the background.")
-            Spacer(Modifier.height(20.dp))
-            PrimaryButton(
-                text = "Allow location",
-                icon = WanderLensIcons.Navigate,
-                onClick = {
-                    launcher.launch(
-                        arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
-                    )
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(12.dp))
-            LinkText("Not now", onDone, Modifier.align(Alignment.CenterHorizontally))
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Photos: christian r, consigliere ivan (CC BY-SA 2.0), Bahnfrend (CC BY-SA 4.0), via Wikimedia Commons",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-    }
-}
-
-@Composable
-private fun PrimingRow(icon: ImageVector, text: String) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
-        Text(text, style = MaterialTheme.typography.bodyLarge)
-    }
-}
-
-/**
- * A stylised map (blocks, river, park) with photo pins and a pulsing "you" dot, drawn locally:
- * it illustrates the feature and makes no claim about where the user is.
- */
-@Composable
-private fun MapIllustration(modifier: Modifier) {
-    val pulse = rememberInfiniteTransition(label = "you-pulse")
-    val ring by pulse.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "ring",
+private fun LocationStep(
+    onDone: (HomeCity?) -> Unit,
+    searchCity: (suspend (String) -> HomeCity?)? = null,
+) {
+    LocationPermissionGate(
+        onAllow = { onDone(null) },
+        onNotNow = { onDone(null) },
+        onCityChosen = { city -> onDone(city) },
+        searchCity = searchCity,
     )
-    val land = MaterialTheme.colorScheme.surfaceContainer
-    val block = MaterialTheme.colorScheme.surfaceContainerHigh
-    Box(modifier.background(land)) {
-        Canvas(Modifier.fillMaxSize()) {
-            val cell = 74.dp.toPx()
-            val gap = 10.dp.toPx()
-            var y = -cell / 2
-            var row = 0
-            while (y < size.height) {
-                var x = if (row % 2 == 0) -20f else -60f
-                while (x < size.width) {
-                    drawRoundRect(block, Offset(x, y), Size(cell, cell * 0.8f), CornerRadius(6f))
-                    x += cell + gap
-                }
-                y += cell * 0.8f + gap
-                row++
-            }
-            drawRoundRect(
-                Color(0xFFDCEBD5),
-                Offset(size.width * 0.72f, size.height * 0.62f),
-                Size(cell * 1.4f, cell),
-                CornerRadius(8f),
-            )
-            val river = Path().apply {
-                moveTo(size.width * 0.42f, -10f)
-                cubicTo(size.width * 0.25f, size.height * 0.25f, size.width * 0.75f, size.height * 0.45f, size.width * 0.5f, size.height * 0.7f)
-                cubicTo(size.width * 0.35f, size.height * 0.85f, size.width * 0.6f, size.height, size.width * 0.55f, size.height + 10f)
-            }
-            drawPath(river, Color(0xFFB9D7EF), style = Stroke(width = 34.dp.toPx(), cap = StrokeCap.Round))
-        }
-        // Accuracy halo + "you" dot.
-        Box(
-            Modifier
-                .align(Alignment.Center)
-                .offset(y = (-20).dp)
-                .size(220.dp)
-                .graphicsLayer {
-                    scaleX = ring
-                    scaleY = ring
-                }
-                .clip(CircleShape)
-                .background(Color(0xFF2F7BEF).copy(alpha = 0.14f)),
-        )
-        Box(
-            Modifier
-                .align(Alignment.Center)
-                .offset(y = (-20).dp)
-                .size(28.dp)
-                .shadow(4.dp, CircleShape)
-                .clip(CircleShape)
-                .background(Color.White)
-                .padding(4.dp)
-                .clip(CircleShape)
-                .background(Color(0xFF2F7BEF)),
-        )
-        PhotoPin(R.drawable.photo_rawon, 56.dp, Modifier.align(Alignment.TopStart).offset(80.dp, 130.dp), 0)
-        PhotoPin(R.drawable.welcome_kampung, 56.dp, Modifier.align(Alignment.TopEnd).offset((-80).dp, 175.dp), 1)
-        PhotoPin(R.drawable.photo_sampoerna, 56.dp, Modifier.align(Alignment.TopEnd).offset((-110).dp, 310.dp), 2)
-    }
-}
-
-/** Round photo pin with a white ring that pops in one after another. */
-@Composable
-private fun PhotoPin(res: Int, size: Dp, modifier: Modifier, order: Int) {
-    var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        delay(250L + order * 160L)
-        shown = true
-    }
-    AnimatedVisibility(
-        visible = shown,
-        enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
-        modifier = modifier,
-    ) {
-        Image(
-            painter = painterResource(res),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(size)
-                .shadow(6.dp, CircleShape)
-                .clip(CircleShape)
-                .border(3.dp, Color.White, CircleShape),
-        )
-    }
 }
 
 // --------------------------------------------------------------------------------- shared
@@ -517,6 +384,7 @@ private fun LinkText(text: String, onClick: () -> Unit, modifier: Modifier = Mod
         modifier = modifier
             .clip(RoundedCornerShape(4.dp))
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            // 12 dp vertical padding keeps the touch target at 44 dp.
+            .padding(horizontal = 8.dp, vertical = 12.dp),
     )
 }

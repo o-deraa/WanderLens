@@ -5,13 +5,15 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import com.deradoesstuff.wanderlens.data.local.Workspace
 import com.deradoesstuff.wanderlens.domain.model.QuestCategory
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.model.TravelerProfile
 import com.deradoesstuff.wanderlens.domain.repository.TravelerProfileRepository
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -25,9 +27,6 @@ import kotlinx.coroutines.flow.map
  *
  * Nothing in this class touches a network: the profile is never uploaded anywhere.
  */
-private val Context.profileDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "wanderlens_profile",
-)
 
 class PreferenceProfileStore(
     context: Context,
@@ -41,11 +40,17 @@ class PreferenceProfileStore(
      * One instance per workspace per process — the delegate would otherwise be the only
      * allowed instance for a name.
      */
-    private val dataStore: DataStore<Preferences> = if (workspace.isGuest) {
-        appContext.profileDataStore
-    } else {
+    /**
+     * Guest and account stores are built the same way: an explicit factory keyed by file name.
+     * The `by preferencesDataStore` delegate is per-Context and would hand out a second instance
+     * for the same file whenever a different Context was used, which is exactly what crashed.
+     */
+    private val dataStore: DataStore<Preferences> = stores.getOrPut(workspace.profileStoreName) {
         androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(
-            produceFile = { File(appContext.filesDir, "datastore/${workspace.profileStoreName}.preferences_pb") },
+            produceFile = {
+                File(appContext.filesDir, "datastore/${workspace.profileStoreName}.preferences_pb")
+            },
+            scope = CoroutineScope(Dispatchers.IO + SupervisorJob()),
         )
     }
 
@@ -112,6 +117,16 @@ class PreferenceProfileStore(
         fileName?.let { name -> File(avatarDirectory(), name).takeIf { it.exists() } }
 
     companion object {
+        /**
+         * One DataStore per workspace file, process-wide.
+         *
+         * DataStore throws if two instances own the same file, and nothing stopped a second
+         * caller (WanderLensApp and the profile screen) from constructing one: that crashed the
+         * app at launch. Keying the cache by the file name makes the constructor idempotent
+         * instead of relying on every caller to remember.
+         */
+        private val stores = java.util.concurrent.ConcurrentHashMap<String, DataStore<Preferences>>()
+
         /** Legacy guest directory name. Kept so an existing avatar is not orphaned. */
         const val AVATAR_DIR = "avatar"
 

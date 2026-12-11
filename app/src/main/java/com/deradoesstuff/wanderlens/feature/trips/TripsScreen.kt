@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,7 +19,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -49,13 +52,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.deradoesstuff.wanderlens.core.designsystem.ImagePlaceholderIcon
+import com.deradoesstuff.wanderlens.core.designsystem.PlaceImageBox
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutAvatar
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutEmptyState
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutMood
+import com.deradoesstuff.wanderlens.data.image.PlaceImages
 import com.deradoesstuff.wanderlens.domain.model.JournalEntry
+import com.deradoesstuff.wanderlens.domain.model.PlaceImage
 import com.deradoesstuff.wanderlens.domain.model.Quest
 import com.deradoesstuff.wanderlens.domain.model.SavedDiscovery
 import com.deradoesstuff.wanderlens.domain.model.SavedPlace
@@ -85,6 +95,27 @@ fun TripsScreen(
     onOpenQuest: (Quest) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+
+    // Cover photos for saved places, trips and discoveries. Resolved from the stored record
+    // itself, so a card never borrows an image from a different destination; missing images
+    // keep the card's own illustration/glyph.
+    val images = remember { PlaceImages(context.applicationContext) }
+    val covers = remember { androidx.compose.runtime.mutableStateMapOf<String, PlaceImage>() }
+    val coverTargets = remember(state.places, state.trips, state.discoveries) {
+        buildList {
+            state.places.forEach { add(it.placeId to it.displayTitle) }
+            state.trips.forEach { add(it.tripId to it.title) }
+            state.discoveries.forEach { add(it.discoveryId to it.title) }
+        }.filter { it.second.isNotBlank() }
+    }
+    LaunchedEffect(coverTargets) {
+        coverTargets.forEach { (id, title) ->
+            if (covers.containsKey(id)) return@forEach
+            images.imageFor(id, title)?.let { covers[id] = it }
+        }
+    }
+
     var editing by remember { mutableStateOf<JournalEntry?>(null) }
     var creating by remember { mutableStateOf(false) }
     var clearConfirm by remember { mutableStateOf(false) }
@@ -191,6 +222,7 @@ fun TripsScreen(
                     Appear(index) {
                         TripCard(
                             trip = trip,
+                            cover = covers[trip.tripId],
                             onOpen = { onOpenTrip(trip) },
                             onDelete = {
                                 viewModel.requestDelete(PendingDelete.Trip(trip.tripId, trip.title))
@@ -199,15 +231,30 @@ fun TripsScreen(
                     }
                 }
 
-                CollectionTab.PLACES -> itemsIndexed(state.places, key = { _, place -> place.placeId }) { index, place ->
-                    Appear(index) {
-                        PlaceCard(
-                            place = place,
-                            onView = { onViewPlace(place) },
-                            onDelete = {
-                                viewModel.requestDelete(PendingDelete.Place(place.placeId, place.displayTitle))
-                            },
-                        )
+                CollectionTab.PLACES -> {
+                    // A two-column grid: saved places are pictures first, so the list layout
+                    // spent a full row per thumbnail. Deleting stays one tap on the tile.
+                    items(items = state.places.chunked(2), key = { row -> row.first().placeId }) { row ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            row.forEach { place ->
+                                PlaceTile(
+                                    place = place,
+                                    cover = covers[place.placeId],
+                                    onView = { onViewPlace(place) },
+                                    onDelete = {
+                                        viewModel.requestDelete(
+                                            PendingDelete.Place(place.placeId, place.displayTitle),
+                                        )
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            // Keeps the last odd tile the same width as the others.
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
+                        }
                     }
                 }
 
@@ -384,6 +431,85 @@ private fun CollectionCard(content: @Composable () -> Unit) {
     ) { content() }
 }
 
+/**
+ * Square-ish saved-place tile for the two-column grid.
+ *
+ * The image is the primary content, so it fills the tile when one exists; otherwise the
+ * category glyph carries it. Nothing here invents a statistic — the caption is the stored
+ * category and the provider-verified flag.
+ */
+@Composable
+private fun PlaceTile(
+    place: SavedPlace,
+    cover: PlaceImage?,
+    onView: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedCard(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.outlinedCardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(Modifier.clickable(onClick = onView)) {
+            Box(Modifier.fillMaxWidth().height(120.dp)) {
+                PlaceImageBox(
+                    image = cover,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    fallback = { ImagePlaceholderIcon() },
+                )
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.align(Alignment.TopEnd),
+                ) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "Remove saved place",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    place.displayTitle,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    "${place.category.label} · " +
+                        if (place.isProviderVerified) "provider record" else "unverified",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Cover band for a collection card. Only drawn when a real image was resolved: a card without
+ * one keeps its plain layout rather than reserving space for artwork that does not exist.
+ */
+@Composable
+private fun CollectionCover(cover: PlaceImage?) {
+    if (cover == null) return
+    Box(Modifier.fillMaxWidth().height(140.dp)) {
+        PlaceImageBox(
+            image = cover,
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop,
+            fallback = { ImagePlaceholderIcon() },
+        )
+    }
+}
+
 @Composable
 private fun AllFeedCard(
     item: CollectionItem,
@@ -426,8 +552,14 @@ private fun AllFeedCard(
 }
 
 @Composable
-private fun TripCard(trip: SavedTrip, onOpen: () -> Unit, onDelete: () -> Unit) {
+private fun TripCard(
+    trip: SavedTrip,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+    cover: PlaceImage? = null,
+) {
     CollectionCard {
+        CollectionCover(cover)
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -461,8 +593,14 @@ private fun TripCard(trip: SavedTrip, onOpen: () -> Unit, onDelete: () -> Unit) 
 }
 
 @Composable
-private fun PlaceCard(place: SavedPlace, onView: () -> Unit, onDelete: () -> Unit) {
+private fun PlaceCard(
+    place: SavedPlace,
+    onView: () -> Unit,
+    onDelete: () -> Unit,
+    cover: PlaceImage? = null,
+) {
     CollectionCard {
+        CollectionCover(cover)
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Place, contentDescription = null)

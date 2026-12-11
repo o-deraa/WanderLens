@@ -53,7 +53,16 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import androidx.activity.compose.LocalActivity
+import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import com.deradoesstuff.wanderlens.BuildConfig
+import com.deradoesstuff.wanderlens.feature.onboarding.LocationGateState
+import com.deradoesstuff.wanderlens.feature.onboarding.LocationPermissionGate
 import com.deradoesstuff.wanderlens.core.designsystem.FeatureScreen
 import com.deradoesstuff.wanderlens.core.designsystem.AppThemeMode
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutEmptyState
@@ -62,8 +71,10 @@ import com.deradoesstuff.wanderlens.core.designsystem.TactileMotion
 import com.deradoesstuff.wanderlens.core.designsystem.WanderLensIcons
 import com.deradoesstuff.wanderlens.core.designsystem.rememberTactileFeedback
 import com.deradoesstuff.wanderlens.core.location.LocationUpdate
+import com.deradoesstuff.wanderlens.core.prefs.HomeCity
 import com.deradoesstuff.wanderlens.core.prefs.UserPrefs
 import com.deradoesstuff.wanderlens.data.api.AuthClientFactory
+import com.deradoesstuff.wanderlens.data.api.GeoapifyClientFactory
 import com.deradoesstuff.wanderlens.data.api.AiBackendEndpoints
 import com.deradoesstuff.wanderlens.data.local.Workspace
 import com.deradoesstuff.wanderlens.data.repository.BackendAuthRepository
@@ -82,6 +93,7 @@ import com.deradoesstuff.wanderlens.data.repository.RoomLocalDataReset
 import com.deradoesstuff.wanderlens.data.repository.RoomQuestRepository
 import com.deradoesstuff.wanderlens.data.repository.RoomSavedPlaceRepository
 import com.deradoesstuff.wanderlens.data.repository.RoomSavedTripRepository
+import com.deradoesstuff.wanderlens.domain.model.GeocodingResult
 import com.deradoesstuff.wanderlens.domain.model.GuideDestination
 import com.deradoesstuff.wanderlens.domain.model.GuidePlaceOrigin
 import com.deradoesstuff.wanderlens.domain.model.Place
@@ -348,6 +360,47 @@ private fun WanderLensWorkspace(
     val prefs = remember { UserPrefs(appContext) }
     var onboarded by remember { mutableStateOf(prefs.onboarded) }
 
+    //
+    // Location gate. An onboarded user who has no location permission is asked again on every
+    // open, because the map is the app and "you are here" is its whole point.
+    //
+    // Two rails make this safe: a *permanent* denial is never asked again through the system
+    // dialog (the OS blocks it, and re-asking is what makes apps feel hostile), and "Not now"
+    // is remembered for this session only, so dismissing it does not silently disable location
+    // for good. The gate is UI only -- it never requests the permission itself.
+    var locationGateDismissed by remember { mutableStateOf(false) }
+    val activity = LocalActivity.current
+
+    val locationManager = remember {
+        appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    }
+    val hasLocationPermission = ContextCompat.checkSelfPermission(
+        appContext,
+        Manifest.permission.ACCESS_FINE_LOCATION,
+    ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
+        appContext,
+        Manifest.permission.ACCESS_COARSE_LOCATION,
+    ) == PackageManager.PERMISSION_GRANTED
+    val isLocationServicesEnabled = locationManager?.let {
+        try {
+            LocationManagerCompat.isLocationEnabled(it)
+        } catch (_: Exception) {
+            it.isProviderEnabled(LocationManager.GPS_PROVIDER) || it.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+    } ?: true
+
+    val locationActive = hasLocationPermission && isLocationServicesEnabled
+    val locationBlocked = !hasLocationPermission && prefs.locationRequested &&
+        activity?.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) == false
+    val locationGate = if (onboarded && !locationActive) {
+        LocationGateState(
+            blocked = locationBlocked,
+            locationServicesOff = hasLocationPermission,
+        )
+    } else {
+        null
+    }
+
     // P9.3: quests, XP and achievements now live in Room, so they survive a process restart.
     val questRepository = remember { RoomQuestRepository(database, database.questDao()) }
     val questViewModel: QuestViewModel = viewModel(
@@ -447,6 +500,41 @@ private fun WanderLensWorkspace(
     // dropped there and its Profile action moves into the Explore overlay row.
     val showTopBar = selected != Destination.EXPLORE
 
+    locationGate?.takeUnless { locationGateDismissed }?.let { gate ->
+        LocationPermissionGate(
+            blocked = gate.blocked,
+            locationServicesOff = gate.locationServicesOff,
+            onAllow = {
+                prefs.locationRequested = true
+                locationGateDismissed = true
+            },
+            onNotNow = { locationGateDismissed = true },
+            onCityChosen = { city ->
+                prefs.homeCity = city
+                locationGateDismissed = true
+            },
+            searchCity = { name ->
+                val repo = GeoapifyClientFactory.createPlaceRepository(
+                    context = appContext,
+                    apiKey = BuildConfig.GEOAPIFY_API_KEY,
+                )
+                val result = repo?.searchPlaces("$name, city")
+                if (result is GeocodingResult.Success<List<Place>>) {
+                    result.data.firstOrNull()?.let { place ->
+                        HomeCity(
+                            label = place.displayTitle.ifBlank { name },
+                            latitude = place.point.latitude,
+                            longitude = place.point.longitude,
+                        )
+                    }
+                } else {
+                    null
+                }
+            },
+        )
+        return
+    }
+
     if (!onboarded) {
         OnboardingScreen(
             // Guests can jump to sign-in; a signed-in account has nothing to switch to.
@@ -463,6 +551,40 @@ private fun WanderLensWorkspace(
                     }
                 }
                 onboarded = true
+            },
+            // A city picked by hand only sets the map's opening viewport; it is never treated
+            // as a location fix and never triggers a permission request.
+            onFinishWithCity = { picked, city ->
+                val bounded = picked.take(QuestViewModel.MAX_INTERESTS).toSet()
+                prefs.interests = bounded
+                prefs.homeCity = city
+                prefs.onboarded = true
+                questViewModel.setInterests(bounded)
+                if (bounded.isNotEmpty()) {
+                    scope.launch {
+                        profileStore.save(travelerProfile.copy(interests = bounded.toList()))
+                    }
+                }
+                onboarded = true
+            },
+            searchCity = { name ->
+                // Free geocoding through the app's existing Geoapify key; no AI call.
+                val repo = GeoapifyClientFactory.createPlaceRepository(
+                    context = appContext,
+                    apiKey = BuildConfig.GEOAPIFY_API_KEY,
+                )
+                val result = repo?.searchPlaces("$name, city")
+                if (result is GeocodingResult.Success<List<Place>>) {
+                    result.data.firstOrNull()?.let { place ->
+                        HomeCity(
+                            label = place.displayTitle.ifBlank { name },
+                            latitude = place.point.latitude,
+                            longitude = place.point.longitude,
+                        )
+                    }
+                } else {
+                    null
+                }
             },
         )
         return

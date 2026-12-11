@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import com.deradoesstuff.wanderlens.domain.model.QuestCategory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -69,6 +70,22 @@ class UserPrefsTest {
 
         prefs.themeMode = com.deradoesstuff.wanderlens.core.designsystem.AppThemeMode.LIGHT
         assertEquals(com.deradoesstuff.wanderlens.core.designsystem.AppThemeMode.LIGHT, prefs.themeMode)
+    }
+
+    @Test
+    fun `home city round-trips and clears back to null`() {
+        val prefs = UserPrefs(InMemorySharedPreferences())
+
+        assertNull(prefs.homeCity)
+        prefs.homeCity = HomeCity("Bandung", -6.9147, 107.6098)
+
+        // A picked city is a viewport, so the label and both coordinates must survive exactly.
+        assertEquals("Bandung", prefs.homeCity?.label)
+        assertEquals(-6.9147, prefs.homeCity!!.latitude, 1e-6)
+        assertEquals(107.6098, prefs.homeCity!!.longitude, 1e-6)
+
+        prefs.homeCity = null
+        assertNull(prefs.homeCity)
     }
 
     private class InMemorySharedPreferences : SharedPreferences {
