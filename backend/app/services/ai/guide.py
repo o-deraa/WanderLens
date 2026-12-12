@@ -92,6 +92,10 @@ class GuideService:
         )
         if not isinstance(guide, GuideBody):  # pragma: no cover - defensive
             raise ApiError(502, ErrorCode.AI_SCHEMA_VIOLATION, _STRUCTURED_FAILURE)
+        _require_content(
+            [guide.introduction, guide.history_and_culture]
+            + [section.text for section in guide.narration]
+        )
 
         sources: list[SourceAttribution] = []
         if destination.origin == "provider":
@@ -150,6 +154,7 @@ class GuideService:
         )
         if not isinstance(answer, GuideAnswer):  # pragma: no cover - defensive
             raise ApiError(502, ErrorCode.AI_SCHEMA_VIOLATION, "The answer could not be read.")
+        _require_content([answer.answer])
 
         return GuideFollowUpResponse(answer=answer, model=self.model_name)
 
@@ -197,6 +202,26 @@ class GuideService:
                 )
 
         return _claimed(place), assumptions, warnings
+
+def _require_content(blocks: list[str]) -> None:
+    """Refuse a structurally valid but content-free answer.
+
+    A reasoning model sometimes answers with placeholders ("...") or empty strings that still
+    satisfy the JSON schema. The app then showed a guide whose sections were blank, which
+    looked like a broken app rather than a provider fault. Raise it as a retryable provider
+    error instead: the router retries once and may switch provider, and the app shows a real
+    failure rather than an empty guide.
+    """
+    text = " ".join(block for block in blocks if block).strip()
+    if len(text.strip(".… \u2026 ")) < 24:
+        raise ApiError(
+            503,
+            ErrorCode.AI_PROVIDER_ERROR,
+            _STRUCTURED_FAILURE,
+            retryable=True,
+            fallback_eligible=True,
+        )
+
 
 def _from_record(record: VerifiedPlace) -> GuideDestination:
     return GuideDestination(

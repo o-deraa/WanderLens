@@ -59,12 +59,19 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.deradoesstuff.wanderlens.core.designsystem.ImagePlaceholderIcon
+import com.deradoesstuff.wanderlens.core.designsystem.PlaceImageBox
+import com.deradoesstuff.wanderlens.data.image.PlaceImages
 import com.deradoesstuff.wanderlens.domain.model.AiError
+import com.deradoesstuff.wanderlens.domain.model.PlaceImage
 import com.deradoesstuff.wanderlens.domain.model.AnalysisConfidence
 import com.deradoesstuff.wanderlens.domain.model.GuideDepth
 import com.deradoesstuff.wanderlens.domain.model.GuideDestination
@@ -570,6 +577,20 @@ private fun NearbySection(
     onViewOnMap: (PlaceRecommendation) -> Unit,
     onAddToTrip: (PlaceRecommendation) -> Unit,
 ) {
+    // Photos for the discovered rows, resolved once per place id from the provider record. A
+    // place with no article photo simply keeps the placeholder; nothing is invented.
+    val context = LocalContext.current
+    val images = remember { PlaceImages(context.applicationContext) }
+    val nearbyImages = remember { androidx.compose.runtime.mutableStateMapOf<String, PlaceImage>() }
+    val nearbyTargets = remember(state.nearby) {
+        state.nearby?.recommendations?.map { it.placeId to it.displayTitle }.orEmpty()
+    }
+    LaunchedEffect(nearbyTargets) {
+        nearbyTargets.forEach { (id, title) ->
+            if (nearbyImages.containsKey(id)) return@forEach
+            images.imageFor(id, title)?.let { nearbyImages[id] = it }
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HorizontalDivider()
         Text("Discover nearby", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -604,23 +625,40 @@ private fun NearbySection(
                 )
                 result.recommendations.forEach { place ->
                     Card(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text(place.displayTitle, style = MaterialTheme.typography.bodyLarge)
-                            if (place.verified.subtitle.isNotBlank()) {
-                                Text(
-                                    place.verified.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Row(Modifier.padding(12.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text(place.displayTitle, style = MaterialTheme.typography.bodyLarge)
+                                if (place.verified.subtitle.isNotBlank()) {
+                                    Text(
+                                        place.verified.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                place.verified.openingHours?.let { hours ->
+                                    Text("Hours (provider): $hours", style = MaterialTheme.typography.labelSmall)
+                                }
+                                // Reuses the same contracts Lens and the Planner already drive, so a
+                                // discovered place behaves like any other provider place.
+                                Row {
+                                    TextButton(onClick = { onViewOnMap(place) }) { Text("View on map") }
+                                    TextButton(onClick = { onAddToTrip(place) }) { Text("Add to trip") }
+                                }
+                            }
+                            // Photo resolved the same way as Explore/Quests. A place with no
+                            // article photo keeps its row: the placeholder is drawn, not a gap.
+                            Box(
+                                Modifier
+                                    .padding(start = 8.dp)
+                                    .size(64.dp)
+                                    .clip(RoundedCornerShape(12.dp)),
+                            ) {
+                                PlaceImageBox(
+                                    image = nearbyImages[place.placeId],
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop,
+                                    fallback = { ImagePlaceholderIcon() },
                                 )
-                            }
-                            place.verified.openingHours?.let { hours ->
-                                Text("Hours (provider): $hours", style = MaterialTheme.typography.labelSmall)
-                            }
-                            // Reuses the same contracts Lens and the Planner already drive, so a
-                            // discovered place behaves like any other provider place.
-                            Row {
-                                TextButton(onClick = { onViewOnMap(place) }) { Text("View on map") }
-                                TextButton(onClick = { onAddToTrip(place) }) { Text("Add to trip") }
                             }
                         }
                     }

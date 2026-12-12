@@ -43,6 +43,12 @@ logger = logging.getLogger(__name__)
 #: One history turn is capped so a follow-up cannot smuggle in a long instruction.
 MAX_HISTORY_CHARS = 600
 
+#: Failures that come from an unusable *model body* (not a transport/provider error).
+#: These are worth one silent re-ask before surfacing "could not be read" to the user.
+_RETRYABLE_VISION_CODES = frozenset(
+    {ErrorCode.AI_INVALID_RESPONSE, ErrorCode.AI_SCHEMA_VIOLATION}
+)
+
 class VisionService:
     """Validate an upload, analyse it, and report what actually served the request."""
 
@@ -75,8 +81,21 @@ class VisionService:
             temperature=0.2,
         )
 
-        result = await self._ai.generate_multimodal(request)  # type: ignore[attr-defined]
-        parsed = _apply_resolved_mode(_parse_result(result.text), mode)
+        # Bounded retry: a flaky model sometimes returns non-JSON or omits `detected`, which
+        # cannot be recovered downstream and surfaces to the user as "analysis could not be
+        # read". One extra attempt on the same routed call turns most of those into a usable
+        # answer instead of a hard failure. The router already owns provider fallback for
+        # transport errors; this covers the "200 with unusable body" case it cannot see.
+        for attempt in range(2):
+            result = await self._ai.generate_multimodal(request)  # type: ignore[attr-defined]
+            try:
+                parsed = _apply_resolved_mode(_parse_result(result.text), mode)
+                break
+            except ApiError as exc:
+                if attempt == 0 and exc.code in _RETRYABLE_VISION_CODES:
+                    logger.info("vision.retry code=%s", exc.code)
+                    continue
+                raise
         facts = image_facts(data=sanitised, original_bytes=len(data))
 
         provider, fallback_used = _route_metadata(self._ai)

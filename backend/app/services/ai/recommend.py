@@ -15,6 +15,7 @@ Design constraints that shape this module:
 from __future__ import annotations
 
 import logging
+import re
 from typing import Annotated, Any, Literal, cast
 
 from pydantic import BaseModel, Field
@@ -62,6 +63,38 @@ _CATEGORY_TO_GEOAPIFY: dict[IntentCategory, list[str]] = {
     "accommodation": ["accommodation"],
     "other": ["attraction"],
 }
+
+#: Literal category words. Used ONLY when the model extracted no category, to honour a word
+#: the user actually typed ("hotel" -> accommodation). This is a lookup, not invention: a
+#: prompt with none of these words still yields nothing, preserving the "nothing to search
+#: for" behaviour instead of silently defaulting to cafes.
+_CATEGORY_KEYWORDS: dict[IntentCategory, tuple[str, ...]] = {
+    "cafe": ("cafe", "cafes", "coffee", "espresso", "coffee shop"),
+    "restaurant": ("restaurant", "restaurants", "dine", "dining", "eat", "food"),
+    "street_food": ("street food", "hawker", "food court", "warung"),
+    "bar": ("bar", "bars", "pub", "drinks", "cocktail"),
+    "bakery": ("bakery", "bread", "pastry", "pastries"),
+    "market": ("market", "markets", "bazaar"),
+    "museum": ("museum", "museums"),
+    "gallery": ("gallery", "galleries", "art"),
+    "monument": ("monument", "statue", "landmark", "temple", "temples", "shrine"),
+    "park": ("park", "parks", "garden", "gardens"),
+    "beach": ("beach", "beaches", "coast"),
+    "viewpoint": ("viewpoint", "view point", "lookout", "vista"),
+    "shopping": ("shopping", "shop", "shops", "mall", "store", "stores", "boutique"),
+    "accommodation": (
+        "hotel", "hotels", "hostel", "accommodation", "lodging", "guesthouse", "inn",
+    ),
+}
+
+def _keyword_categories(prompt: str) -> list[IntentCategory]:
+    """Map category words the user typed onto categories, used only as a fallback."""
+    text = prompt.lower()
+    found: list[IntentCategory] = []
+    for category, words in _CATEGORY_KEYWORDS.items():
+        if any(re.search(rf"\b{re.escape(word)}\b", text) for word in words):
+            found.append(category)
+    return found[:6]
 
 
 class _RankedCandidate(BaseModel):
@@ -277,11 +310,23 @@ class RecommendationService:
     async def _extract(
         self, prompt: str, *, candidates: list[VerifiedPlace] | None
     ) -> _IntentExtraction:
-        return await self._call_structured(
-            model=_IntentExtraction,
-            prompt=prompt,
-            instruction=_EXTRACTION_INSTRUCTION,
-        )  # type: ignore[return-value]
+        # One silent retry: a flaky provider intermittently returns nothing usable for this
+        # small structured call, and failing the whole nearby search over it is a bad trade.
+        for attempt in range(2):
+            try:
+                return await self._call_structured(  # type: ignore[return-value]
+                    model=_IntentExtraction,
+                    prompt=prompt,
+                    instruction=_EXTRACTION_INSTRUCTION,
+                )
+            except ApiError as exc:
+                if attempt == 0 and exc.code in (
+                    ErrorCode.AI_PROVIDER_ERROR,
+                    ErrorCode.AI_UNAVAILABLE,
+                ):
+                    logger.info("recommend.extract retry code=%s", exc.code)
+                    continue
+                raise
 
     async def _call_structured(
         self, *, model: type[BaseModel], prompt: str, instruction: str
@@ -330,6 +375,16 @@ class RecommendationService:
         )
 
         assert intent.area is not None  # always set by _build_intent
+
+        # Fallback when the model extracted no category but the user clearly typed one.
+        if not intent.categories:
+            keyword_categories = _keyword_categories(request.prompt)
+            if keyword_categories:
+                logger.info(
+                    "recommend.keyword_fallback categories=%s",
+                    ",".join(keyword_categories),
+                )
+                intent = intent.model_copy(update={"categories": keyword_categories})
 
         # No category means there is nothing concrete to search for. Reporting that is
         # honest; inventing a default category made a nonsense query return cafe results.

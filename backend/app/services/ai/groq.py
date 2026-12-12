@@ -59,6 +59,24 @@ logger = logging.getLogger(__name__)
 #: Reasoning models need headroom; below this the content often comes back empty.
 MIN_OUTPUT_TOKENS = 256
 
+#: Appended to the system instruction when the provider cannot honour a JSON schema.
+_JSON_INSTRUCTION = (
+    "\n\nAnswer with one JSON object and nothing else, matching this JSON Schema exactly. "
+    "No prose, no markdown fences. Schema: "
+)
+
+
+def _strip_json_fences(text: str) -> str:
+    """Remove a ```json fence the model may wrap the object in.
+
+    Only used for providers that answer JSON as text instead of a constrainted schema.
+    """
+    stripped = text.strip()
+    if not stripped.startswith("```"):
+        return stripped
+    body = stripped.split("\n", 1)[1] if "\n" in stripped else ""
+    return body.rsplit("```", 1)[0].strip()
+
 
 class GroqProvider:
     """Thin, error-mapping wrapper around ``AsyncGroq`` (plain OpenAI-compatible HTTP).
@@ -71,6 +89,9 @@ class GroqProvider:
     #: Provider label and key variable used in client-facing error messages.
     label = "Groq"
     key_env = "GROQ_API_KEY"
+    #: Whether ``response_format: json_schema`` actually produces content on this endpoint.
+    #: When false the schema travels in the instruction instead (see ``generate_structured``).
+    _native_json_schema = True
 
     def __init__(
         self,
@@ -159,31 +180,41 @@ class GroqProvider:
                 f"The requested response schema is unsupported: {exc}",
             ) from exc
 
-        # Stage 2: strict structured output. No tools in this request.
-        response = await self._call(
-            messages=[
-                {
-                    "role": "system",
-                    "content": request.system_instruction or DEFAULT_GENERAL_INSTRUCTION,
-                },
-                {"role": "user", "content": request.prompt},
-            ],
-            temperature=request.temperature,
-            stage="structured",
-            response_format={
+        # Stage 2: structured output. No tools in this request.
+        #
+        # ``response_format`` is only sent when the provider honours a JSON schema.
+        # NUTARALINE (deepseek-v4.1-flash-1017) accepts the parameter but then fills every
+        # string field with "..." and finishes normally, so the call looks successful while
+        # the content is empty. Omitting it and asking for JSON in the instruction makes the
+        # same model return real prose (verified: 3.7k chars vs 167).
+        system_instruction = request.system_instruction or DEFAULT_GENERAL_INSTRUCTION
+        response_format: dict[str, Any] | None = None
+        if self._native_json_schema:
+            response_format = {
                 "type": "json_schema",
                 "json_schema": {
                     "name": request.response_model.__name__.lower()[:64],
                     "strict": True,
                     "schema": schema,
                 },
-            },
+            }
+        else:
+            system_instruction += _JSON_INSTRUCTION + json.dumps(schema, separators=(",", ":"))
+
+        response = await self._call(
+            messages=[
+                {"role": "system", "content": system_instruction},
+                {"role": "user", "content": request.prompt},
+            ],
+            temperature=request.temperature,
+            stage="structured",
+            **({"response_format": response_format} if response_format else {}),
         )
         raw = _message_text(response)
         if not raw:
             raise _empty_content_error(response)
         try:
-            payload = json.loads(raw)
+            payload = json.loads(_strip_json_fences(raw))
         except json.JSONDecodeError as exc:
             raise ApiError(
                 502,
@@ -673,6 +704,9 @@ class NutaralineProvider(GroqProvider):
     name = "nutaraline"
     label = "NUTARALINE"
     key_env = "NUTARALINE_API_KEY"
+    #: Its OpenAI-compatible endpoint accepts ``response_format`` but answers with "..."
+    #: placeholders instead of content, so the schema is sent in the instruction.
+    _native_json_schema = False
 
     def __init__(self, *, reasoning_effort: str | None = None, **kwargs: Any) -> None:
         #: httpx defaults to 5s; honour the configured per-request timeout instead.

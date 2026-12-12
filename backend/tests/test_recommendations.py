@@ -210,6 +210,31 @@ async def test_a_request_naming_no_category_returns_nothing() -> None:
     assert calls["n"] == 0
 
 
+@pytest.mark.asyncio
+async def test_a_named_category_word_survives_an_empty_extraction() -> None:
+    """If the model extracts nothing but the user typed a real category word, honour it.
+
+    The extraction model is flaky; silently returning nothing for "hotel" is worse than
+    mapping the literal word the user typed onto its category and searching. This is a
+    lookup, not invention: an unknown word (see the xyzzy test) still returns nothing.
+    """
+    ai = _StructuredAi([{}])  # model produced no categories
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(200, json=_collection([("id-H", "Hotel H", -7.25, 112.75)]))
+
+    geo = make_geo_client(handler)
+    service = RecommendationService(ai_service=ai, geoapify=geo)
+
+    result = await service.recommend(IntentBasedRecommendationRequest(prompt="a hotel"))
+
+    assert result.intent.categories == ["accommodation"]
+    # A real provider search was issued instead of short-circuiting on the empty extraction.
+    assert calls["n"] >= 1
+
+
 async def test_every_recommendation_carries_a_reason() -> None:
     """Regression: unranked places must not be padded in with an empty explanation.
 
