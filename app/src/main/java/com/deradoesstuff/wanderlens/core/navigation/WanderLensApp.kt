@@ -63,6 +63,7 @@ import androidx.core.location.LocationManagerCompat
 import com.deradoesstuff.wanderlens.BuildConfig
 import com.deradoesstuff.wanderlens.feature.onboarding.LocationGateState
 import com.deradoesstuff.wanderlens.feature.onboarding.LocationPermissionGate
+import com.deradoesstuff.wanderlens.core.designsystem.BootLoadingScreen
 import com.deradoesstuff.wanderlens.core.designsystem.FeatureScreen
 import com.deradoesstuff.wanderlens.core.designsystem.AppThemeMode
 import com.deradoesstuff.wanderlens.core.designsystem.ScoutEmptyState
@@ -164,7 +165,7 @@ fun WanderLensApp(
 
     when (val settled = authState.state) {
         AuthState.Initializing ->
-            FeatureScreen("WanderLens", "Loading", "Opening your workspace…")
+            BootLoadingScreen()
 
         is AuthState.Unauthenticated, is AuthState.SessionExpired ->
             if (!guestMode) {

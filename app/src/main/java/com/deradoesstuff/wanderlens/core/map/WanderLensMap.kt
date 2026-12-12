@@ -90,13 +90,14 @@ private const val ITINERARY_STOP_LABEL_LAYER_ID = "wanderlens-itinerary-stop-num
 
 /** Feature property holding the stop number drawn inside its marker. */
 private const val STOP_LABEL_PROPERTY = "stop_number"
+private const val STOP_ICON_PROPERTY = "stop_icon"
 
 private const val SELECTION_COLOR = "#23634F"
 private const val SELECTION_STROKE_COLOR = "#FFFFFFFF"
 private const val POI_COLOR = "#E53935"
 
-/** Itinerary green, distinct from both the POI red and the "you are here" blue. */
-private const val ITINERARY_COLOR = "#1B5E20"
+/** Itinerary black (#222222), matching the WanderLens deep charcoal primary ink. */
+private const val ITINERARY_COLOR = "#222222"
 
 /** Standard "you are here" blue, deliberately distinct from the green selection pin. */
 private const val USER_COLOR = "#1E88E5"
@@ -364,6 +365,19 @@ fun WanderLensMap(
             .getSourceAs<GeoJsonSource>(ITINERARY_ROUTE_SOURCE_ID) ?: return@LaunchedEffect
         val stopSource = loadedStyle
             .getSourceAs<GeoJsonSource>(ITINERARY_STOP_SOURCE_ID) ?: return@LaunchedEffect
+
+        itinerary?.stops?.forEach { stop ->
+            val iconId = "wanderlens-stop-icon-${stop.order}"
+            val bitmap = StopMarkerBitmap.create(
+                number = stop.order,
+                sizePx = 88,
+                fillColor = 0xFF222222.toInt(),
+                strokeColor = 0xFFFFFFFF.toInt(),
+                textColor = 0xFFFFFFFF.toInt(),
+            )
+            loadedStyle.addImage(iconId, bitmap)
+        }
+
         routeSource.setGeoJson(itinerary.toRouteFeatureCollection())
         stopSource.setGeoJson(itinerary.toStopFeatureCollection())
     }
@@ -468,7 +482,7 @@ private fun addOverlayLayers(loadedStyle: Style) {
     // starting at the user's own position can never hide it.
     loadedStyle.addLayer(
         org.maplibre.android.style.layers.LineLayer(ROUTE_LAYER_ID, ROUTE_SOURCE_ID).withProperties(
-            PropertyFactory.lineColor(USER_COLOR),
+            PropertyFactory.lineColor(ITINERARY_COLOR),
             PropertyFactory.lineWidth(5f),
             PropertyFactory.lineCap(org.maplibre.android.style.layers.Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(org.maplibre.android.style.layers.Property.LINE_JOIN_ROUND),
@@ -524,11 +538,11 @@ private fun addOverlayLayers(loadedStyle: Style) {
         ),
     )
     loadedStyle.addLayer(
-        CircleLayer(ITINERARY_STOP_LAYER_ID, ITINERARY_STOP_SOURCE_ID).withProperties(
-            PropertyFactory.circleColor(ITINERARY_COLOR),
-            PropertyFactory.circleRadius(11f),
-            PropertyFactory.circleStrokeColor(SELECTION_STROKE_COLOR),
-            PropertyFactory.circleStrokeWidth(2f),
+        SymbolLayer(ITINERARY_STOP_LAYER_ID, ITINERARY_STOP_SOURCE_ID).withProperties(
+            PropertyFactory.iconImage(Expression.get(STOP_ICON_PROPERTY)),
+            PropertyFactory.iconSize(0.75f),
+            PropertyFactory.iconAllowOverlap(true),
+            PropertyFactory.iconIgnorePlacement(true),
         ),
     )
     // The user dot is drawn *after* the itinerary stops, not before. A trip starts at the user's
@@ -540,16 +554,6 @@ private fun addOverlayLayers(loadedStyle: Style) {
             PropertyFactory.circleRadius(8f),
             PropertyFactory.circleStrokeColor(SELECTION_STROKE_COLOR),
             PropertyFactory.circleStrokeWidth(3f),
-        ),
-    )
-    loadedStyle.addLayer(
-        SymbolLayer(ITINERARY_STOP_LABEL_LAYER_ID, ITINERARY_STOP_SOURCE_ID).withProperties(
-            PropertyFactory.textField(Expression.get(STOP_LABEL_PROPERTY)),
-            PropertyFactory.textSize(11f),
-            PropertyFactory.textColor("#FFFFFF"),
-            // The number belongs to its own marker, so it must not be re-placed or hidden.
-            PropertyFactory.textAllowOverlap(true),
-            PropertyFactory.textIgnorePlacement(true),
         ),
     )
 }
@@ -603,8 +607,10 @@ private fun ItineraryOverlay?.toRouteFeatureCollection(): FeatureCollection {
 private fun ItineraryOverlay?.toStopFeatureCollection(): FeatureCollection {
     if (this == null || stops.isEmpty()) return EMPTY_FEATURES
     val features = stops.map { stop ->
+        val iconId = "wanderlens-stop-icon-${stop.order}"
         Feature.fromGeometry(Point.fromLngLat(stop.point.longitude, stop.point.latitude)).apply {
             addStringProperty(STOP_LABEL_PROPERTY, stop.order.toString())
+            addStringProperty(STOP_ICON_PROPERTY, iconId)
         }
     }
     return FeatureCollection.fromFeatures(features)

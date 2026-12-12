@@ -148,8 +148,16 @@ class TravelerProfileViewModel(
         current.copy(draft = current.draft.copy(interests = next))
     }
 
-    fun setAvatar(fileName: String?) = _state.update {
-        it.copy(draft = it.draft.copy(avatarFileName = fileName))
+    /**
+     * Persist the avatar immediately: the photo is picked outside the edit form, so a value left
+     * in the draft would be discarded by the next profile emission (and lost on process death).
+     */
+    fun setAvatar(fileName: String?) {
+        _state.update { it.copy(draft = it.draft.copy(avatarFileName = fileName)) }
+        val base = _state.value.profile
+        viewModelScope.launch {
+            profiles.save(base.copy(avatarFileName = fileName))
+        }
     }
 
     fun save() {

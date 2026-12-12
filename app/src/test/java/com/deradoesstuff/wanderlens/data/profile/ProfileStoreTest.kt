@@ -1,6 +1,8 @@
 package com.deradoesstuff.wanderlens.data.profile
 
+import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import java.io.File
 import com.deradoesstuff.wanderlens.domain.model.QuestCategory
 import com.deradoesstuff.wanderlens.domain.model.TravelMode
 import com.deradoesstuff.wanderlens.domain.model.TravelerProfile
@@ -107,6 +109,21 @@ class ProfileStoreTest {
         val restored = store.observeProfile().first().interests
         assertEquals(TravelerProfile.MAX_INTERESTS, restored.size)
         assertTrue(restored.all { it in QuestCategory.entries })
+    }
+
+    @Test
+    fun `a new avatar replaces the old one and gets a fresh name`() {
+        val cache = ApplicationProvider.getApplicationContext<Context>().cacheDir
+        val first = File(cache, "pick1.jpg").apply { writeBytes(byteArrayOf(1, 2, 3)) }
+        val second = File(cache, "pick2.jpg").apply { writeBytes(byteArrayOf(4, 5, 6)) }
+
+        val firstName = store.saveAvatar(first)!!
+        val secondName = store.saveAvatar(second)!!
+
+        // A constant name would keep the same File identity and the UI would never reload.
+        assertTrue(firstName != secondName)
+        assertFalse(store.avatarFile(firstName)!!.exists())
+        assertTrue(store.avatarFile(secondName)!!.readBytes().contentEquals(byteArrayOf(4, 5, 6)))
     }
 
     @Test

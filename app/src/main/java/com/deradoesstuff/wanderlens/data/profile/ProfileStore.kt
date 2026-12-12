@@ -106,10 +106,16 @@ class PreferenceProfileStore(
     fun avatarDirectory(): File =
         File(appContext.filesDir, workspace.avatarDirectory).apply { mkdirs() }
 
-    /** Copy [source] into private storage under a stable name, returning the file name. */
+    /**
+     * Copy [source] into private storage, returning the file name.
+     *
+     * The name is unique per pick: a constant name would keep the same [File] identity, so the
+     * header's image loader would never reload the new photo. The previous avatars are deleted.
+     */
     fun saveAvatar(source: File): String? = runCatching {
-        val target = File(avatarDirectory(), "avatar.jpg")
+        val target = File(avatarDirectory(), "avatar_${System.currentTimeMillis()}.jpg")
         source.copyTo(target, overwrite = true)
+        avatarDirectory().listFiles()?.filter { it != target }?.forEach { it.delete() }
         target.name
     }.getOrNull()
 
